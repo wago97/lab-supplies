@@ -1,0 +1,1987 @@
+// ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
+// 물품 관리 API · 2026-12-07
+"use strict";
+var LabApp = (() => {
+  var __defProp = Object.defineProperty;
+  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+  var __getOwnPropNames = Object.getOwnPropertyNames;
+  var __hasOwnProp = Object.prototype.hasOwnProperty;
+  var __export = (target, all) => {
+    for (var name in all)
+      __defProp(target, name, { get: all[name], enumerable: true });
+  };
+  var __copyProps = (to, from, except, desc) => {
+    if (from && typeof from === "object" || typeof from === "function") {
+      for (let key of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key) && key !== except)
+          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    }
+    return to;
+  };
+  var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+  // server/gas/entry.ts
+  var entry_exports = {};
+  __export(entry_exports, {
+    clearCache: () => clearCache,
+    dailyJobs: () => dailyJobs2,
+    doGet: () => doGet,
+    doPost: () => doPost,
+    installTriggers: () => installTriggers,
+    onEdit: () => onEdit,
+    setup: () => setup
+  });
+
+  // server/src/util.ts
+  var AppError = class extends Error {
+    constructor(code, message) {
+      super(message);
+      this.code = code;
+    }
+  };
+  var fail = (code, message) => {
+    throw new AppError(code, message);
+  };
+  var pad = (n) => String(n).padStart(2, "0");
+  function kstIso(d) {
+    const k = new Date(d.getTime() + 9 * 36e5);
+    return `${k.getUTCFullYear()}-${pad(k.getUTCMonth() + 1)}-${pad(k.getUTCDate())}T${pad(k.getUTCHours())}:${pad(
+      k.getUTCMinutes()
+    )}:${pad(k.getUTCSeconds())}+09:00`;
+  }
+  function kstDate(d) {
+    return kstIso(d).slice(0, 10);
+  }
+  function deadlineEnd(date) {
+    return /* @__PURE__ */ new Date(`${date.slice(0, 10)}T23:59:59+09:00`);
+  }
+  function addMonths(d, months) {
+    const r = new Date(d.getTime());
+    r.setUTCMonth(r.getUTCMonth() + months);
+    return r;
+  }
+  var seq = 0;
+  function newId(prefix) {
+    seq = (seq + 1) % 1296;
+    return `${prefix}_${Date.now().toString(36)}${seq.toString(36).padStart(2, "0")}${Math.random().toString(36).slice(2, 6)}`;
+  }
+  function randomToken() {
+    let s2 = "";
+    for (let i = 0; i < 4; i++) s2 += Math.random().toString(36).slice(2, 12);
+    return s2;
+  }
+  function uniq(xs) {
+    return Array.from(new Set(xs));
+  }
+  function num(v) {
+    if (v === null || v === void 0 || v === "") return null;
+    const n = typeof v === "number" ? v : Number(String(v).replace(/[,\s원₩]/g, ""));
+    return Number.isFinite(n) ? n : null;
+  }
+
+  // server/src/domain/scope.ts
+  function computeScope(db, user) {
+    const roles = user.roles || [];
+    return {
+      siteAdmin: roles.includes("site_admin"),
+      adminOfficer: roles.includes("admin_officer"),
+      leadTeamIds: db.all("teams").filter((t) => t.active && t.lead_user_id === user.id).map((t) => t.id),
+      managerSiteIds: db.all("sites").filter((s2) => s2.active && s2.manager_user_id === user.id).map((s2) => s2.id),
+      headSiteIds: db.all("sites").filter((s2) => s2.active && s2.head_user_id === user.id).map((s2) => s2.id)
+    };
+  }
+  var isAdminish = (s2) => s2.siteAdmin || s2.adminOfficer;
+  var hasApproval = (s2) => s2.leadTeamIds.length + s2.managerSiteIds.length + s2.headSiteIds.length > 0;
+
+  // server/src/types.ts
+  var DEFAULT_SETTINGS = {
+    freq_window_months: 6,
+    freq_min_orders: 4,
+    auto_next_round: true,
+    deadline_reminder_email: false,
+    deadline_pending_reminder: false,
+    email_defaults: {
+      submit: true,
+      approve: false,
+      revise: true,
+      reject: true,
+      admin_return: true,
+      head_change: true,
+      ordered: false,
+      received: true
+    }
+  };
+
+  // server/src/domain/refPrice.ts
+  function buildLastPriceMap(items) {
+    const m = /* @__PURE__ */ new Map();
+    for (const it of items) {
+      if (it.status !== "ordered" && it.status !== "received") continue;
+      if (!it.cat_no_norm || it.unit_price === null || it.unit_price === void 0) continue;
+      const prev = m.get(it.cat_no_norm);
+      if (!prev || (it.ordered_at || "") > prev.at) m.set(it.cat_no_norm, { price: it.unit_price, at: it.ordered_at || "", vendor: it.vendor_name });
+    }
+    return m;
+  }
+  function refPriceOf(it, last) {
+    if (it.unit_price !== null && it.unit_price !== void 0) return { price: it.unit_price, source: "admin" };
+    const l = it.cat_no_norm ? last.get(it.cat_no_norm) : void 0;
+    if (l) return { price: l.price, source: "last_order" };
+    if (it.requester_quote_price !== null && it.requester_quote_price !== void 0) return { price: it.requester_quote_price, source: "requester" };
+    if (it.approver_price !== null && it.approver_price !== void 0) return { price: it.approver_price, source: "approver" };
+    return { price: null, source: "none" };
+  }
+  function withRef(items, last) {
+    return items.map((it) => {
+      const r = refPriceOf(it, last);
+      return { ...it, ref_price: r.price, ref_source: r.source };
+    });
+  }
+
+  // server/src/domain/catNorm.ts
+  function catNorm(raw) {
+    if (raw === null || raw === void 0) return "";
+    let s2 = String(raw).trim().toUpperCase();
+    s2 = s2.replace(/\.0+$/, "");
+    s2 = s2.replace(/[\s\-‐‑–—_]/g, "");
+    return s2;
+  }
+
+  // server/src/handlers/common.ts
+  function getSettings(ctx) {
+    const row = ctx.db.get("settings", "app");
+    const v = (row == null ? void 0 : row.value) || {};
+    return { ...DEFAULT_SETTINGS, ...v, email_defaults: { ...DEFAULT_SETTINGS.email_defaults, ...v.email_defaults || {} } };
+  }
+  function loadItem(ctx, id) {
+    return ctx.db.get("order_items", id) || fail("not_found", "품목을 찾을 수 없습니다. 새로고침 후 다시 시도하세요.");
+  }
+  function loadItems(ctx, ids) {
+    if (!Array.isArray(ids) || ids.length === 0) fail("bad_input", "선택한 품목이 없습니다.");
+    return ids.map((id) => loadItem(ctx, id));
+  }
+  function patchItem(ctx, id, patch) {
+    return ctx.db.update("order_items", id, { ...patch, updated_at: kstIso(ctx.now) });
+  }
+  function requireAdmin(ctx) {
+    if (!isAdminish(ctx.scope)) fail("forbidden", "행정담당자 또는 사이트 관리자만 할 수 있습니다.");
+  }
+  function requireSiteAdmin(ctx) {
+    if (!ctx.scope.siteAdmin) fail("forbidden", "사이트 관리자만 할 수 있습니다.");
+  }
+  function reasonOf(p, required = true) {
+    var _a;
+    const r = String((_a = p == null ? void 0 : p.reason) != null ? _a : "").trim();
+    if (required && !r) fail("bad_input", "사유를 입력하세요.");
+    return r.slice(0, 1e3);
+  }
+  function itemsWithRef(ctx, items) {
+    return withRef(items, buildLastPriceMap(ctx.db.all("order_items")));
+  }
+  function stockMap(ctx) {
+    const m = {};
+    for (const r of ctx.db.all("inventory_items")) if (r.cat_no_norm) m[`${r.site_id}|${r.cat_no_norm}`] = (m[`${r.site_id}|${r.cat_no_norm}`] || 0) + r.quantity;
+    return m;
+  }
+  var TEMPS = ["RT", "4C", "-20C", "-80C", ""];
+  var str = (v, max = 300) => String(v != null ? v : "").trim().slice(0, max);
+  function cleanItemInput(ctx, p, partial2 = false) {
+    const out = {};
+    const has = (k) => !partial2 || k in p;
+    if (has("kind")) {
+      if (p.kind !== "common" && p.kind !== "personal") fail("bad_input", "구분(공용/개인)을 고르세요.");
+      out.kind = p.kind;
+    }
+    if (has("site_id")) {
+      const site = ctx.db.get("sites", str(p.site_id));
+      if (!site || !site.active) fail("bad_input", "배송 사이트를 고르세요.");
+      out.site_id = site.id;
+      out.ship_label = site.ship_label;
+    }
+    if (has("team_id")) {
+      const team = ctx.db.get("teams", str(p.team_id) || ctx.user.team_id);
+      if (!team) fail("bad_input", "팀을 고르세요.");
+      out.team_id = team.id;
+    }
+    if (has("product_name")) {
+      out.product_name = str(p.product_name);
+      if (!out.product_name) fail("bad_input", "품명을 입력하세요.");
+    }
+    if (has("quantity")) {
+      const q = num(p.quantity);
+      if (q === null || q <= 0) fail("bad_input", "수량은 0보다 커야 합니다.");
+      out.quantity = q;
+    }
+    for (const k of ["product_group", "size", "brand", "exp_type", "project_tag"]) if (has(k)) out[k] = str(p[k]);
+    if (has("note")) out.note = str(p.note, 1e3);
+    if (has("cat_no")) {
+      out.cat_no = str(p.cat_no);
+      out.cat_no_norm = catNorm(out.cat_no);
+    }
+    if (has("storage_temp")) out.storage_temp = TEMPS.includes(p.storage_temp) ? p.storage_temp : "";
+    if (has("requester_quote_price")) out.requester_quote_price = num(p.requester_quote_price);
+    if (has("inventory_ack")) out.inventory_ack = !!p.inventory_ack;
+    return out;
+  }
+
+  // server/src/domain/notify.ts
+  function activeUsers(ctx, ids) {
+    const set = new Set(ids);
+    return ctx.db.all("users").filter((u) => set.has(u.id) && u.active);
+  }
+  function itemLine(it) {
+    return `${it.product_name}${it.cat_no ? ` (${it.cat_no})` : ""} × ${it.quantity}`;
+  }
+  function logEmail(ctx, count) {
+    const id = kstDate(ctx.now);
+    const row = ctx.db.get("email_log", id);
+    if (row) ctx.db.update("email_log", id, { count: (row.count || 0) + count });
+    else ctx.db.insert("email_log", { id, count });
+  }
+  function emailQuota(ctx) {
+    try {
+      return ctx.mailer.quota();
+    } catch {
+      return 0;
+    }
+  }
+  function deliver(ctx, notices, email) {
+    const byUser = /* @__PURE__ */ new Map();
+    for (const n of notices) {
+      for (const uid of uniq(n.userIds)) {
+        if (!uid || uid === ctx.user.id) continue;
+        const key = `${uid}|${n.kind}`;
+        const cur = byUser.get(key);
+        if (cur) {
+          cur.lines.push(...n.lines);
+          cur.n++;
+          cur.itemId = void 0;
+        } else byUser.set(key, { kind: n.kind, title: n.title, lines: [...n.lines], itemId: n.itemId, n: 1 });
+      }
+    }
+    const at = kstIso(ctx.now);
+    let inboxCount = 0;
+    const mails = [];
+    byUser.forEach((v, key) => {
+      const uid = key.split("|")[0];
+      const title = v.n > 1 ? `${v.title} (${v.n}건)` : v.title;
+      const body = v.lines.join("\n");
+      ctx.db.insert("inbox", { id: newId("ibx"), user_id: uid, kind: v.kind, title, body, item_id: v.itemId || "", created_at: at, read: false });
+      inboxCount++;
+      if (email) {
+        const u = ctx.db.get("users", uid);
+        if ((u == null ? void 0 : u.active) && u.email) mails.push({ to: u.email, subject: `[물품 관리] ${title}`, body: `${body}
+
+${ctx.appUrl}
+
+— ${ctx.user.name}` });
+      }
+    });
+    if (email && mails.length) {
+      if (emailQuota(ctx) < mails.length) fail("quota", `오늘 남은 이메일 한도가 부족합니다. 이메일 없이 다시 시도하세요.`);
+      for (const m of mails) ctx.mailer.send({ to: [m.to], subject: m.subject, body: m.body });
+      logEmail(ctx, mails.length);
+    }
+    return { inbox: inboxCount, emailed: email ? mails.length : 0 };
+  }
+  function broadcast(ctx, userIds, kind, subject, body, email) {
+    const users = activeUsers(ctx, uniq(userIds));
+    const at = kstIso(ctx.now);
+    for (const u of users) ctx.db.insert("inbox", { id: newId("ibx"), user_id: u.id, kind, title: subject, body, item_id: "", created_at: at, read: false });
+    if (email) {
+      const emails = uniq(users.map((u) => u.email.toLowerCase()).filter(Boolean));
+      if (emails.length) {
+        if (emailQuota(ctx) < emails.length) fail("quota", `오늘 남은 이메일 한도(${emailQuota(ctx)}명)가 받는 사람 수(${emails.length}명)보다 적습니다.`);
+        for (let i = 0; i < emails.length; i += 50) ctx.mailer.send({ bcc: emails.slice(i, i + 50), subject: `[물품 관리] ${subject}`, body: `${body}
+
+${ctx.appUrl}` });
+        logEmail(ctx, emails.length);
+      }
+    }
+    return users.length;
+  }
+
+  // server/src/schema.ts
+  var SCHEMA = {
+    users: {
+      id: "s",
+      name: "s",
+      email: "s",
+      roles: "j",
+      team_id: "s",
+      work_site_id: "s",
+      enrollment: "s",
+      active: "b",
+      registered_by: "s",
+      registered_at: "s",
+      last_login_at: "s"
+    },
+    teams: { id: "s", name: "s", lead_user_id: "s", active: "b", sort_order: "n" },
+    sites: { id: "s", name: "s", manager_user_id: "s", head_user_id: "s", ship_label: "s", hint: "s", active: "b", sort_order: "n" },
+    storage_places: { id: "s", site_id: "s", name: "s", temp: "s", sort_order: "n" },
+    order_rounds: { id: "s", name: "s", deadline_at: "s", status: "s" },
+    order_items: {
+      id: "s",
+      round_id: "s",
+      kind: "s",
+      site_id: "s",
+      team_id: "s",
+      requester_id: "s",
+      requested_at: "s",
+      created_at: "s",
+      product_group: "s",
+      product_name: "s",
+      cat_no: "s",
+      cat_no_norm: "s",
+      size: "s",
+      quantity: "n",
+      requested_quantity: "n",
+      brand: "s",
+      ship_label: "s",
+      exp_type: "s",
+      project_tag: "s",
+      storage_temp: "s",
+      note: "s",
+      requester_quote_price: "n",
+      approver_price: "n",
+      ref_price: "n",
+      ref_source: "s",
+      status: "s",
+      revision_from: "s",
+      revision_to: "s",
+      approver_id: "s",
+      approver_role: "s",
+      decided_at: "s",
+      decision_reason: "s",
+      head_action: "s",
+      head_user_id: "s",
+      head_reason: "s",
+      head_at: "s",
+      head_from_qty: "n",
+      admin_return_mode: "s",
+      admin_return_reason: "s",
+      admin_returned_at: "s",
+      inventory_ack: "b",
+      vendor_name: "s",
+      vendor_col: "n",
+      unit_price: "n",
+      amount: "n",
+      lead_time: "s",
+      ordered_at: "s",
+      received_qty: "n",
+      received_at: "s",
+      receiver_id: "s",
+      inventory_item_id: "s",
+      issue_flag: "s",
+      updated_at: "s"
+    },
+    quotes: { id: "s", item_id: "s", column_no: "n", unit_price: "n", note: "s", updated_by: "s", updated_at: "s" },
+    round_vendor_columns: { id: "s", round_id: "s", column_no: "n", vendor_name: "s" },
+    vendor_names: { id: "s", name: "s", contact: "s", prefill_next_round: "b" },
+    inventory_items: {
+      id: "s",
+      site_id: "s",
+      category: "s",
+      product_name: "s",
+      brand: "s",
+      cat_no: "s",
+      cat_no_norm: "s",
+      size: "s",
+      storage_temp: "s",
+      quantity: "n",
+      storage_place_id: "s",
+      location2: "s",
+      location3: "s",
+      exp_category: "s",
+      last_received_at: "s",
+      source_item_id: "s",
+      zero_since: "s"
+    },
+    inventory_usages: { id: "s", inventory_item_id: "s", user_id: "s", quantity: "n", used_at: "s", undone_at: "s" },
+    comments: { id: "s", item_id: "s", user_id: "s", body: "s", created_at: "s" },
+    audit_logs: { id: "s", entity: "s", entity_id: "s", action: "s", from: "s", to: "s", user_id: "s", at: "s", reason: "s" },
+    options: { id: "s", type: "s", label: "s", sort_order: "n", active: "b" },
+    settings: { id: "s", value: "j" },
+    notifications: { id: "s", sender_id: "s", subject: "s", body: "s", groups: "j", user_ids: "j", recipient_count: "n", emailed: "b", sent_at: "s" },
+    inbox: { id: "s", user_id: "s", kind: "s", title: "s", body: "s", item_id: "s", created_at: "s", read: "b" },
+    email_log: { id: "s", count: "n" }
+  };
+  var TABLES = Object.keys(SCHEMA);
+  function columnsOf(t) {
+    return Object.keys(SCHEMA[t]);
+  }
+
+  // server/src/db.ts
+  function decodeCell(type, v) {
+    const s2 = v === null || v === void 0 ? "" : String(v);
+    switch (type) {
+      case "n":
+        if (s2.trim() === "") return null;
+        return Number.isFinite(Number(s2)) ? Number(s2) : null;
+      case "b":
+        return s2 === "TRUE" || s2 === "true" || s2 === "1";
+      case "j":
+        if (!s2) return null;
+        try {
+          return JSON.parse(s2);
+        } catch {
+          return null;
+        }
+      default:
+        return s2;
+    }
+  }
+  function encodeCell(type, v) {
+    if (v === null || v === void 0) return "";
+    switch (type) {
+      case "n":
+        return String(v);
+      case "b":
+        return v ? "TRUE" : "FALSE";
+      case "j":
+        return JSON.stringify(v);
+      default:
+        return String(v);
+    }
+  }
+  function decodeRow(t, cells) {
+    const cols = SCHEMA[t];
+    const out = {};
+    Object.keys(cols).forEach((c, i) => out[c] = decodeCell(cols[c], cells[i]));
+    return out;
+  }
+  function encodeRow(t, row) {
+    const cols = SCHEMA[t];
+    const r = row;
+    return Object.keys(cols).map((c) => encodeCell(cols[c], r[c]));
+  }
+  function normalizeRow(t, row) {
+    return decodeRow(t, encodeRow(t, row));
+  }
+
+  // server/src/domain/rounds.ts
+  function openRoundsByDeadline(rounds) {
+    return rounds.filter((r) => r.status === "open" && r.deadline_at).sort((a, b) => a.deadline_at.localeCompare(b.deadline_at));
+  }
+  function assignRound(rounds, at) {
+    const r = openRoundsByDeadline(rounds).find((x) => deadlineEnd(x.deadline_at).getTime() >= at.getTime());
+    return r ? r.id : "";
+  }
+  function currentRound(rounds, at) {
+    return openRoundsByDeadline(rounds).find((x) => deadlineEnd(x.deadline_at).getTime() >= at.getTime());
+  }
+  function dday(deadline, at) {
+    const today = /* @__PURE__ */ new Date(new Date(at.getTime() + 9 * 36e5).toISOString().slice(0, 10) + "T00:00:00Z");
+    const d = /* @__PURE__ */ new Date(deadline.slice(0, 10) + "T00:00:00Z");
+    return Math.round((d.getTime() - today.getTime()) / 864e5);
+  }
+
+  // server/src/domain/transitions.ts
+  var STATUS_LABEL = {
+    cart: "담아 둠",
+    pending: "승인 대기",
+    revision_requested: "수정 요청",
+    rejected: "반려",
+    canceled: "취소됨",
+    quote_wait: "견적 대기",
+    quoting: "견적 비교 중",
+    ordered: "주문 완료",
+    received: "입고 완료"
+  };
+  var ALLOWED = {
+    cart: ["pending"],
+    pending: ["quote_wait", "revision_requested", "rejected", "canceled"],
+    revision_requested: ["pending", "quote_wait", "revision_requested", "rejected", "canceled"],
+    quote_wait: ["quoting", "ordered", "revision_requested", "rejected", "quote_wait"],
+    quoting: ["quote_wait", "ordered", "revision_requested", "rejected", "quoting"],
+    ordered: ["received", "ordered"],
+    received: ["ordered"],
+    rejected: [],
+    canceled: []
+  };
+  function canMove(from, to) {
+    var _a, _b;
+    return (_b = (_a = ALLOWED[from]) == null ? void 0 : _a.includes(to)) != null ? _b : false;
+  }
+  function assertMove(from, to, what = "이 품목") {
+    if (!canMove(from, to)) fail("bad_state", `${what}은(는) 지금 상태(${STATUS_LABEL[from]})에서 ${STATUS_LABEL[to]}(으)로 바꿀 수 없습니다.`);
+  }
+
+  // server/src/domain/audit.ts
+  function audit(ctx, entity, entityId, action, from = "", to = "", reason = "") {
+    ctx.db.insert("audit_logs", {
+      id: newId("log"),
+      entity,
+      entity_id: entityId,
+      action,
+      from,
+      to,
+      user_id: ctx.user.id,
+      at: kstIso(ctx.now),
+      reason
+    });
+  }
+
+  // server/src/domain/routing.ts
+  function approverIdsOf(db, it) {
+    if (it.kind === "common") {
+      const s2 = db.get("sites", it.site_id);
+      return uniq([(s2 == null ? void 0 : s2.manager_user_id) || "", (s2 == null ? void 0 : s2.head_user_id) || ""].filter(Boolean));
+    }
+    const t = db.get("teams", it.team_id);
+    return (t == null ? void 0 : t.lead_user_id) ? [t.lead_user_id] : [];
+  }
+  function approvalRole(scope, it) {
+    if (it.kind === "personal") return scope.leadTeamIds.includes(it.team_id) ? "team_lead" : null;
+    if (scope.managerSiteIds.includes(it.site_id)) return "common_manager";
+    if (scope.headSiteIds.includes(it.site_id)) return "site_head";
+    return null;
+  }
+  function headCanEdit(scope, it) {
+    return (it.status === "quote_wait" || it.status === "quoting") && scope.headSiteIds.includes(it.site_id);
+  }
+  function canReceive(scope, it) {
+    if (scope.siteAdmin || scope.adminOfficer) return true;
+    if (scope.managerSiteIds.includes(it.site_id) || scope.headSiteIds.includes(it.site_id)) return true;
+    return it.kind === "personal" && scope.leadTeamIds.includes(it.team_id);
+  }
+
+  // server/src/handlers/notices.ts
+  var TITLES = {
+    submit: "승인 요청이 들어왔습니다",
+    approve: "주문 요청이 승인되었습니다",
+    revise: "주문 요청에 수정 요청이 왔습니다",
+    forward: "주문 요청에 수정 요청이 왔습니다",
+    reject: "주문 요청이 반려되었습니다",
+    admin_revise: "행정에서 반송했습니다 (수정 요청)",
+    admin_reject: "행정에서 반려했습니다",
+    head_edit: "동장이 품목을 조정했습니다",
+    head_reject: "동장이 품목을 반려했습니다",
+    ordered: "주문이 완료되었습니다",
+    received: "물품이 입고되었습니다"
+  };
+  function noticesFor(ctx, ev, items, reason = "") {
+    return items.map((it) => {
+      let userIds;
+      switch (ev) {
+        case "submit":
+          userIds = approverIdsOf(ctx.db, it);
+          break;
+        case "admin_revise":
+          userIds = it.approver_id ? [it.approver_id] : approverIdsOf(ctx.db, it);
+          break;
+        case "admin_reject":
+        case "head_edit":
+        case "head_reject":
+          userIds = uniq([it.requester_id, it.approver_id].filter(Boolean));
+          break;
+        default:
+          userIds = [it.requester_id];
+      }
+      const lines = [itemLine(it) + (reason ? ` — ${reason}` : "")];
+      return { userIds, kind: ev, title: TITLES[ev], lines, itemId: it.id };
+    });
+  }
+  function notifyItems(ctx, ev, items, email, reason = "") {
+    return deliver(ctx, noticesFor(ctx, ev, items, reason), !!email);
+  }
+  function previewRecipients(ctx, ev, items) {
+    const ids = /* @__PURE__ */ new Set();
+    for (const n of noticesFor(ctx, ev, items)) for (const u of n.userIds) if (u && u !== ctx.user.id) ids.add(u);
+    const users = ctx.db.all("users").filter((u) => ids.has(u.id) && u.active && u.email);
+    return { count: users.length, quota: emailQuota(ctx) };
+  }
+
+  // server/src/handlers/orders.ts
+  function own(ctx, it) {
+    if (it.requester_id !== ctx.user.id) fail("forbidden", "본인이 요청한 품목만 고칠 수 있습니다.");
+    return it;
+  }
+  function myItems(ctx) {
+    const mine = ctx.db.all("order_items").filter((i) => i.requester_id === ctx.user.id);
+    return { items: itemsWithRef(ctx, mine), stock: stockMap(ctx) };
+  }
+  function cartAdd(ctx, p) {
+    const lines = Array.isArray(p == null ? void 0 : p.items) ? p.items : [p];
+    if (lines.length > 200) fail("bad_input", "한 번에 200건까지 담을 수 있습니다.");
+    const at = kstIso(ctx.now);
+    const added = lines.map((line) => {
+      const input = cleanItemInput(ctx, line);
+      const row = normalizeRow("order_items", {
+        ...input,
+        id: newId("itm"),
+        requester_id: ctx.user.id,
+        created_at: at,
+        updated_at: at,
+        status: "cart",
+        requested_quantity: input.quantity,
+        received_qty: 0
+      });
+      if (row.kind === "common" && !line.team_id) row.team_id = ctx.user.team_id;
+      return ctx.db.insert("order_items", row);
+    });
+    return { items: added };
+  }
+  function cartUpdate(ctx, p) {
+    const it = own(ctx, loadItem(ctx, p.id));
+    if (it.status !== "cart") fail("bad_state", "담아 둔 품목만 고칠 수 있습니다.");
+    const patch = cleanItemInput(ctx, p.patch || {}, true);
+    if (patch.quantity !== void 0) patch.requested_quantity = patch.quantity;
+    return { item: patchItem(ctx, it.id, patch) };
+  }
+  function cartRemove(ctx, p) {
+    const items = loadItems(ctx, p.ids);
+    for (const it of items) {
+      own(ctx, it);
+      if (it.status !== "cart") fail("bad_state", "담아 둔 품목만 뺄 수 있습니다.");
+      ctx.db.remove("order_items", it.id);
+    }
+    return { removed: items.length };
+  }
+  function cartClear(ctx) {
+    const items = ctx.db.all("order_items").filter((i) => i.requester_id === ctx.user.id && i.status === "cart");
+    for (const it of items) ctx.db.remove("order_items", it.id);
+    return { removed: items.length };
+  }
+  function submit(ctx, p) {
+    const ids = Array.isArray(p == null ? void 0 : p.ids) && p.ids.length ? p.ids : ctx.db.all("order_items").filter((i) => i.requester_id === ctx.user.id && i.status === "cart").map((i) => i.id);
+    if (!ids.length) fail("bad_input", "승인 요청할 품목이 없습니다.");
+    const roundId = assignRound(ctx.db.all("order_rounds"), ctx.now);
+    const at = kstIso(ctx.now);
+    const last = buildLastPriceMap(ctx.db.all("order_items"));
+    const done = ids.map((id) => {
+      const it = own(ctx, loadItem(ctx, id));
+      assertMove(it.status, "pending", it.product_name);
+      const ref = refPriceOf(it, last);
+      const r = patchItem(ctx, it.id, {
+        status: "pending",
+        round_id: roundId,
+        requested_at: at,
+        requested_quantity: it.quantity,
+        ref_price: ref.price,
+        ref_source: ref.source
+      });
+      audit(ctx, "order_item", it.id, "submit", it.status, "pending");
+      return r;
+    });
+    const sent = notifyItems(ctx, "submit", done, !!(p == null ? void 0 : p.email));
+    return { items: done, round_id: roundId, ...sent };
+  }
+  function cancel(ctx, p) {
+    const items = loadItems(ctx, p.ids).map((it) => {
+      own(ctx, it);
+      if (!(it.status === "pending" || it.status === "revision_requested" && it.revision_to === "requester"))
+        fail("bad_state", `${it.product_name}: 승인 전 품목만 취소할 수 있습니다.`);
+      audit(ctx, "order_item", it.id, "cancel", it.status, "canceled");
+      return patchItem(ctx, it.id, { status: "canceled" });
+    });
+    return { items };
+  }
+  function resubmit(ctx, p) {
+    var _a;
+    const it = own(ctx, loadItem(ctx, p.id));
+    if (!(it.status === "revision_requested" && it.revision_to === "requester")) fail("bad_state", "수정 요청 받은 품목만 다시 요청할 수 있습니다.");
+    const patch = cleanItemInput(ctx, p.patch || {}, true);
+    const r = patchItem(ctx, it.id, {
+      ...patch,
+      requested_quantity: (_a = patch.quantity) != null ? _a : it.quantity,
+      status: "pending",
+      revision_from: "",
+      revision_to: "",
+      requested_at: kstIso(ctx.now),
+      round_id: it.round_id || assignRound(ctx.db.all("order_rounds"), ctx.now)
+    });
+    audit(ctx, "order_item", it.id, "resubmit", it.status, "pending");
+    const sent = notifyItems(ctx, "submit", [r], !!p.email);
+    return { item: r, ...sent };
+  }
+  function pastLookup(ctx, p) {
+    const q = String((p == null ? void 0 : p.q) || "").trim().toLowerCase();
+    if (q.length < 2) return { results: [] };
+    const last = buildLastPriceMap(ctx.db.all("order_items"));
+    const seen = /* @__PURE__ */ new Map();
+    for (const it of ctx.db.all("order_items")) {
+      if (it.status === "cart" || it.status === "canceled") continue;
+      const hay = `${it.product_name} ${it.cat_no} ${it.brand}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+      const key = it.cat_no_norm || `name:${it.product_name.toLowerCase()}`;
+      const prev = seen.get(key);
+      if (!prev || (it.requested_at || it.created_at) > (prev.requested_at || prev.created_at)) seen.set(key, it);
+    }
+    const results = Array.from(seen.values()).slice(0, 12).map((it) => {
+      var _a, _b, _c, _d;
+      return {
+        product_name: it.product_name,
+        cat_no: it.cat_no,
+        brand: it.brand,
+        size: it.size,
+        product_group: it.product_group,
+        storage_temp: it.storage_temp,
+        exp_type: it.exp_type,
+        last_price: it.cat_no_norm ? (_b = (_a = last.get(it.cat_no_norm)) == null ? void 0 : _a.price) != null ? _b : null : null,
+        last_at: it.cat_no_norm ? (_d = (_c = last.get(it.cat_no_norm)) == null ? void 0 : _c.at) != null ? _d : "" : ""
+      };
+    });
+    return { results };
+  }
+
+  // server/src/handlers/approvals.ts
+  var isBounced = (it) => it.status === "revision_requested" && it.revision_from === "admin_officer" && it.revision_to === "approver";
+  function inScope(ctx, it) {
+    if (it.status === "cart") return false;
+    return approvalRole(ctx.scope, it) !== null || headCanEdit(ctx.scope, it) || ctx.scope.headSiteIds.includes(it.site_id) && !!it.head_action;
+  }
+  function list(ctx) {
+    const items = ctx.db.all("order_items").filter((it) => inScope(ctx, it));
+    return { items: itemsWithRef(ctx, items), stock: stockMap(ctx) };
+  }
+  function requireRole(ctx, it) {
+    const role = approvalRole(ctx.scope, it);
+    if (!role) fail("forbidden", `${it.product_name}: 승인 범위가 아닙니다.`);
+    return role;
+  }
+  function approve(ctx, p) {
+    const lines = Array.isArray(p == null ? void 0 : p.lines) ? p.lines : [];
+    if (!lines.length) fail("bad_input", "승인할 품목을 고르세요.");
+    const at = kstIso(ctx.now);
+    const done = lines.map((l) => {
+      const it = loadItem(ctx, l.id);
+      const role = requireRole(ctx, it);
+      if (!(it.status === "pending" || isBounced(it))) fail("bad_state", `${it.product_name}: 이미 다른 사람이 처리했습니다.`);
+      assertMove(it.status, "quote_wait", it.product_name);
+      const patch = {
+        status: "quote_wait",
+        approver_id: ctx.user.id,
+        approver_role: role,
+        decided_at: at,
+        decision_reason: "",
+        revision_from: "",
+        revision_to: "",
+        admin_return_mode: ""
+      };
+      const q = num(l.quantity);
+      if (q !== null) {
+        if (q <= 0) fail("bad_input", "수량은 0보다 커야 합니다.");
+        patch.quantity = q;
+      }
+      const ap = num(l.approver_price);
+      if (ap !== null) patch.approver_price = ap;
+      audit(ctx, "order_item", it.id, "approve", it.status, "quote_wait", q !== null && q !== it.quantity ? `수량 ${it.quantity} → ${q}` : "");
+      return patchItem(ctx, it.id, patch);
+    });
+    const sent = notifyItems(ctx, "approve", done, !!p.email);
+    return { items: done, ...sent };
+  }
+  function revise(ctx, p) {
+    const reason = reasonOf(p);
+    const at = kstIso(ctx.now);
+    const items = loadItems(ctx, p.ids);
+    const done = items.map((it) => {
+      const role = requireRole(ctx, it);
+      if (!(it.status === "pending" || isBounced(it))) fail("bad_state", `${it.product_name}: 지금은 수정 요청할 수 없습니다.`);
+      audit(ctx, "order_item", it.id, isBounced(it) ? "forward" : "revise", it.status, "revision_requested", reason);
+      return patchItem(ctx, it.id, {
+        status: "revision_requested",
+        revision_from: "approver",
+        revision_to: "requester",
+        decision_reason: reason,
+        approver_id: ctx.user.id,
+        approver_role: role,
+        decided_at: at
+      });
+    });
+    const sent = notifyItems(ctx, "revise", done, !!p.email, reason);
+    return { items: done, ...sent };
+  }
+  function reject(ctx, p) {
+    const reason = reasonOf(p);
+    const at = kstIso(ctx.now);
+    const done = loadItems(ctx, p.ids).map((it) => {
+      const role = requireRole(ctx, it);
+      if (!(it.status === "pending" || isBounced(it))) fail("bad_state", `${it.product_name}: 지금은 반려할 수 없습니다.`);
+      audit(ctx, "order_item", it.id, "reject", it.status, "rejected", reason);
+      return patchItem(ctx, it.id, {
+        status: "rejected",
+        decision_reason: reason,
+        approver_id: ctx.user.id,
+        approver_role: role,
+        decided_at: at,
+        revision_from: "",
+        revision_to: ""
+      });
+    });
+    const sent = notifyItems(ctx, "reject", done, !!p.email, reason);
+    return { items: done, ...sent };
+  }
+  function headEdit(ctx, p) {
+    var _a;
+    const it = loadItem(ctx, p.id);
+    if (!headCanEdit(ctx.scope, it)) fail("forbidden", "내 사이트로 배송되는 견적 단계 품목만 조정할 수 있습니다.");
+    const q = num(p.quantity);
+    if (q === null || q <= 0) fail("bad_input", "수량은 0보다 커야 합니다.");
+    const reason = reasonOf(p, false);
+    const r = patchItem(ctx, it.id, {
+      quantity: q,
+      head_action: "edit",
+      head_user_id: ctx.user.id,
+      head_reason: reason,
+      head_at: kstIso(ctx.now),
+      head_from_qty: (_a = it.head_from_qty) != null ? _a : it.quantity,
+      amount: it.unit_price !== null ? it.unit_price * q : it.amount
+    });
+    audit(ctx, "order_item", it.id, "head_edit", String(it.quantity), String(q), reason);
+    const sent = notifyItems(ctx, "head_edit", [r], !!p.email, `수량 ${it.quantity} → ${q}${reason ? ` · ${reason}` : ""}`);
+    return { item: r, ...sent };
+  }
+  function headReject(ctx, p) {
+    const it = loadItem(ctx, p.id);
+    if (!headCanEdit(ctx.scope, it)) fail("forbidden", "내 사이트로 배송되는 견적 단계 품목만 반려할 수 있습니다.");
+    const reason = reasonOf(p);
+    assertMove(it.status, "rejected");
+    const r = patchItem(ctx, it.id, {
+      status: "rejected",
+      head_action: "reject",
+      head_user_id: ctx.user.id,
+      head_reason: reason,
+      head_at: kstIso(ctx.now)
+    });
+    audit(ctx, "order_item", it.id, "head_reject", it.status, "rejected", reason);
+    const sent = notifyItems(ctx, "head_reject", [r], !!p.email, reason);
+    return { item: r, ...sent };
+  }
+
+  // server/src/handlers/finalOrder.ts
+  function get(ctx, p) {
+    var _a;
+    requireAdmin(ctx);
+    const roundId = String((_a = p == null ? void 0 : p.roundId) != null ? _a : "");
+    const items = ctx.db.all("order_items").filter(
+      (it) => it.round_id === roundId && (["quote_wait", "quoting", "ordered", "received"].includes(it.status) || !!it.admin_return_mode || it.status === "rejected" && it.head_action === "reject")
+    );
+    const ids = new Set(items.map((i) => i.id));
+    return {
+      items: itemsWithRef(ctx, items),
+      quotes: ctx.db.all("quotes").filter((q) => ids.has(q.item_id)),
+      columns: ctx.db.all("round_vendor_columns").filter((c) => c.round_id === roundId).sort((a, b) => a.column_no - b.column_no),
+      vendorNames: ctx.db.all("vendor_names"),
+      stock: stockMap(ctx)
+    };
+  }
+  function editable(it) {
+    if (it.status !== "quote_wait" && it.status !== "quoting") fail("bad_state", `${it.product_name}: 견적 단계 품목만 고칠 수 있습니다.`);
+  }
+  function setColumn(ctx, p) {
+    var _a, _b;
+    requireAdmin(ctx);
+    const roundId = String((_a = p.roundId) != null ? _a : "");
+    const colNo = num(p.column_no);
+    if (colNo === null || colNo < 1 || colNo > 12) fail("bad_input", "업체 열 번호가 올바르지 않습니다.");
+    const name = String((_b = p.vendor_name) != null ? _b : "").trim().slice(0, 100);
+    const cur = ctx.db.all("round_vendor_columns").find((c) => c.round_id === roundId && c.column_no === colNo);
+    const col = cur ? ctx.db.update("round_vendor_columns", cur.id, { vendor_name: name }) : ctx.db.insert("round_vendor_columns", { id: newId("col"), round_id: roundId, column_no: colNo, vendor_name: name });
+    if (name && !ctx.db.all("vendor_names").some((v) => v.name === name))
+      ctx.db.insert("vendor_names", { id: newId("ven"), name, contact: "", prefill_next_round: false });
+    for (const it of ctx.db.all("order_items")) if (it.round_id === roundId && it.vendor_col === colNo && it.status !== "ordered" && it.status !== "received") patchItem(ctx, it.id, { vendor_name: name });
+    return { column: col };
+  }
+  function setQuote(ctx, p) {
+    var _a;
+    requireAdmin(ctx);
+    const it = loadItem(ctx, p.itemId);
+    editable(it);
+    const colNo = num(p.column_no);
+    if (colNo === null) fail("bad_input", "업체 열이 없습니다.");
+    const price = num(p.unit_price);
+    const note = String((_a = p.note) != null ? _a : "").trim().slice(0, 300);
+    const cur = ctx.db.all("quotes").find((q) => q.item_id === it.id && q.column_no === colNo);
+    const at = kstIso(ctx.now);
+    const quote = cur ? ctx.db.update("quotes", cur.id, { unit_price: price, note, updated_by: ctx.user.id, updated_at: at }) : ctx.db.insert("quotes", { id: newId("quo"), item_id: it.id, column_no: colNo, unit_price: price, note, updated_by: ctx.user.id, updated_at: at });
+    const patch = {};
+    if (it.status === "quote_wait" && price !== null) patch.status = "quoting";
+    if (it.vendor_col === colNo) {
+      patch.unit_price = price;
+      patch.amount = price === null ? null : price * it.quantity;
+    }
+    const item = Object.keys(patch).length ? patchItem(ctx, it.id, patch) : it;
+    return { quote, item };
+  }
+  function select(ctx, p) {
+    requireAdmin(ctx);
+    const it = loadItem(ctx, p.itemId);
+    editable(it);
+    if (p.column_no === null || p.column_no === void 0) {
+      return { item: patchItem(ctx, it.id, { vendor_col: null, vendor_name: "", unit_price: null, amount: null }) };
+    }
+    const colNo = num(p.column_no);
+    const quote = ctx.db.all("quotes").find((q) => q.item_id === it.id && q.column_no === colNo);
+    if (!quote || quote.unit_price === null) fail("bad_input", "단가가 입력된 셀만 확정할 수 있습니다.");
+    const col = ctx.db.all("round_vendor_columns").find((c) => c.round_id === it.round_id && c.column_no === colNo);
+    audit(ctx, "order_item", it.id, "select_vendor", it.vendor_name, (col == null ? void 0 : col.vendor_name) || `업체 ${colNo}`);
+    return {
+      item: patchItem(ctx, it.id, {
+        vendor_col: colNo,
+        vendor_name: (col == null ? void 0 : col.vendor_name) || "",
+        unit_price: quote.unit_price,
+        amount: quote.unit_price * it.quantity,
+        status: "quoting"
+      })
+    };
+  }
+  function confirm(ctx, p) {
+    var _a, _b;
+    requireAdmin(ctx);
+    const it = loadItem(ctx, p.itemId);
+    editable(it);
+    const patch = {};
+    if ("vendor_name" in p) patch.vendor_name = String((_a = p.vendor_name) != null ? _a : "").trim().slice(0, 100);
+    if ("unit_price" in p) {
+      patch.unit_price = num(p.unit_price);
+      patch.amount = patch.unit_price === null ? null : patch.unit_price * it.quantity;
+    }
+    if ("lead_time" in p) patch.lead_time = String((_b = p.lead_time) != null ? _b : "").trim().slice(0, 60);
+    if ("vendor_name" in p && p.vendor_col === void 0) patch.vendor_col = null;
+    return { item: patchItem(ctx, it.id, patch) };
+  }
+  function returnItems(ctx, p) {
+    requireAdmin(ctx);
+    const reason = reasonOf(p);
+    const mode = p.mode === "reject" ? "reject" : "revise";
+    const at = kstIso(ctx.now);
+    const done = loadItems(ctx, p.ids).map((it) => {
+      editable(it);
+      const to = mode === "reject" ? "rejected" : "revision_requested";
+      assertMove(it.status, to, it.product_name);
+      audit(ctx, "order_item", it.id, `admin_${mode}`, it.status, to, reason);
+      return patchItem(ctx, it.id, {
+        status: to,
+        admin_return_mode: mode,
+        admin_return_reason: reason,
+        admin_returned_at: at,
+        revision_from: mode === "revise" ? "admin_officer" : "",
+        revision_to: mode === "revise" ? "approver" : ""
+      });
+    });
+    const sent = notifyItems(ctx, mode === "reject" ? "admin_reject" : "admin_revise", done, !!p.email, reason);
+    return { items: done, ...sent };
+  }
+  function order(ctx, p) {
+    requireAdmin(ctx);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(p.ordered_at || "")) ? String(p.ordered_at) : kstDate(ctx.now);
+    const orderedAt = date === kstDate(ctx.now) ? kstIso(ctx.now) : `${date}T09:00:00+09:00`;
+    const done = loadItems(ctx, p.ids).map((it) => {
+      editable(it);
+      if (!it.vendor_name || it.unit_price === null) fail("bad_input", `${it.product_name}: 업체와 단가를 먼저 확정하세요.`);
+      assertMove(it.status, "ordered", it.product_name);
+      audit(ctx, "order_item", it.id, "order", it.status, "ordered", it.vendor_name);
+      return patchItem(ctx, it.id, { status: "ordered", ordered_at: orderedAt, amount: it.unit_price * it.quantity, received_qty: 0 });
+    });
+    const sent = notifyItems(ctx, "ordered", done, !!p.email);
+    return { items: done, ...sent };
+  }
+
+  // server/src/domain/inventory.ts
+  function findStock(rows, siteId, catNo) {
+    if (!catNo) return void 0;
+    return rows.find((r) => r.site_id === siteId && r.cat_no_norm === catNo);
+  }
+  function setStockQty(ctx, inv, qty) {
+    const q = Math.max(0, Math.round(qty * 1e3) / 1e3);
+    let zero = inv.zero_since;
+    if (q === 0 && inv.quantity > 0) zero = kstDate(ctx.now);
+    else if (q === 0 && !zero) zero = kstDate(ctx.now);
+    else if (q > 0) zero = "";
+    return ctx.db.update("inventory_items", inv.id, { quantity: q, zero_since: zero });
+  }
+  function addReceivedToStock(ctx, it, delta) {
+    const rows = ctx.db.all("inventory_items");
+    let inv = it.inventory_item_id && ctx.db.get("inventory_items", it.inventory_item_id) || findStock(rows, it.site_id, it.cat_no_norm);
+    if (!inv) {
+      inv = ctx.db.insert("inventory_items", {
+        id: newId("inv"),
+        site_id: it.site_id,
+        category: it.product_group,
+        product_name: it.product_name,
+        brand: it.brand,
+        cat_no: it.cat_no,
+        cat_no_norm: it.cat_no_norm,
+        size: it.size,
+        storage_temp: it.storage_temp,
+        quantity: 0,
+        storage_place_id: "",
+        location2: "",
+        location3: "",
+        exp_category: it.exp_type,
+        last_received_at: "",
+        source_item_id: it.id,
+        zero_since: ""
+      });
+    }
+    inv = setStockQty(ctx, inv, inv.quantity + delta);
+    if (delta > 0) inv = ctx.db.update("inventory_items", inv.id, { last_received_at: kstIso(ctx.now) });
+    return inv;
+  }
+  function useStock(ctx, invId, qty) {
+    const inv = ctx.db.get("inventory_items", invId) || fail("not_found", "재고 항목을 찾을 수 없습니다.");
+    if (!(qty > 0)) fail("bad_input", "소모 수량은 0보다 커야 합니다.");
+    if (qty > inv.quantity) fail("bad_input", `남은 수량(${inv.quantity})보다 많이 소모할 수 없습니다.`);
+    const after = setStockQty(ctx, inv, inv.quantity - qty);
+    const usage = ctx.db.insert("inventory_usages", {
+      id: newId("use"),
+      inventory_item_id: inv.id,
+      user_id: ctx.user.id,
+      quantity: qty,
+      used_at: kstIso(ctx.now),
+      undone_at: ""
+    });
+    audit(ctx, "inventory", inv.id, "use", String(inv.quantity), String(after.quantity));
+    return { inventory: after, usage };
+  }
+  function undoUsage(ctx, usageId) {
+    const u = ctx.db.get("inventory_usages", usageId) || fail("not_found", "소모 기록을 찾을 수 없습니다.");
+    if (u.user_id !== ctx.user.id) fail("forbidden", "본인이 처리한 소모만 되돌릴 수 있습니다.");
+    if (u.undone_at) fail("bad_state", "이미 되돌린 소모입니다.");
+    const inv = ctx.db.get("inventory_items", u.inventory_item_id) || fail("not_found", "재고 항목을 찾을 수 없습니다.");
+    const after = setStockQty(ctx, inv, inv.quantity + u.quantity);
+    ctx.db.update("inventory_usages", u.id, { undone_at: kstIso(ctx.now) });
+    audit(ctx, "inventory", inv.id, "undo_use", String(inv.quantity), String(after.quantity));
+    return { inventory: after };
+  }
+
+  // server/src/handlers/receiving.ts
+  function list2(ctx) {
+    const items = ctx.db.all("order_items").filter((it) => (it.status === "ordered" || it.status === "received") && canReceive(ctx.scope, it));
+    const invIds = new Set(items.map((i) => i.inventory_item_id).filter(Boolean));
+    return { items, inventory: ctx.db.all("inventory_items").filter((r) => invIds.has(r.id)) };
+  }
+  function check(ctx, it) {
+    if (!canReceive(ctx.scope, it)) fail("forbidden", `${it.product_name}: 입고 처리 범위가 아닙니다.`);
+  }
+  function receiveQty(ctx, it, qty) {
+    if (it.status !== "ordered") fail("bad_state", `${it.product_name}: 주문 완료 품목만 수령할 수 있습니다.`);
+    const remain = it.quantity - (it.received_qty || 0);
+    if (!(qty > 0) || qty > remain) fail("bad_input", `${it.product_name}: 수령 수량은 1–${remain} 사이여야 합니다.`);
+    const inv = addReceivedToStock(ctx, it, qty);
+    const total = (it.received_qty || 0) + qty;
+    const full2 = total >= it.quantity;
+    audit(ctx, "order_item", it.id, full2 ? "receive" : "receive_partial", it.status, full2 ? "received" : "ordered", `${total}/${it.quantity}`);
+    return patchItem(ctx, it.id, {
+      received_qty: total,
+      status: full2 ? "received" : "ordered",
+      received_at: kstIso(ctx.now),
+      receiver_id: ctx.user.id,
+      inventory_item_id: inv.id,
+      issue_flag: full2 ? "" : it.issue_flag
+    });
+  }
+  function full(ctx, p) {
+    const done = loadItems(ctx, p.ids).map((it) => {
+      check(ctx, it);
+      return receiveQty(ctx, it, it.quantity - (it.received_qty || 0));
+    });
+    const sent = notifyItems(ctx, "received", done.filter((i) => i.status === "received"), !!p.email);
+    return { items: done, ...sent };
+  }
+  function partial(ctx, p) {
+    var _a;
+    const it = loadItem(ctx, p.id);
+    check(ctx, it);
+    const r = receiveQty(ctx, it, (_a = num(p.qty)) != null ? _a : 0);
+    const sent = notifyItems(ctx, "received", r.status === "received" ? [r] : [], !!p.email);
+    return { item: r, ...sent };
+  }
+  function undo(ctx, p) {
+    const it = loadItem(ctx, p.id);
+    check(ctx, it);
+    if (!(it.received_qty > 0)) fail("bad_state", "되돌릴 수령 기록이 없습니다.");
+    const inv = it.inventory_item_id ? ctx.db.get("inventory_items", it.inventory_item_id) : void 0;
+    if (inv) setStockQty(ctx, inv, inv.quantity - it.received_qty);
+    audit(ctx, "order_item", it.id, "receive_undo", it.status, "ordered", String(it.received_qty));
+    return { item: patchItem(ctx, it.id, { status: "ordered", received_qty: 0, received_at: "", receiver_id: "" }) };
+  }
+  var FLAGS = ["backorder", "discontinued", "qty_mismatch", "order_canceled", ""];
+  function issue(ctx, p) {
+    const it = loadItem(ctx, p.id);
+    check(ctx, it);
+    const flag = FLAGS.includes(p.flag) ? p.flag : fail("bad_input", "이슈 종류가 올바르지 않습니다.");
+    audit(ctx, "order_item", it.id, "issue", it.issue_flag, flag, String(p.note || ""));
+    return { item: patchItem(ctx, it.id, { issue_flag: flag }) };
+  }
+  function setPlace(ctx, p) {
+    var _a;
+    const inv = ctx.db.get("inventory_items", p.inventoryId) || fail("not_found", "재고 항목을 찾을 수 없습니다.");
+    const s2 = ctx.scope;
+    if (!(isAdminish(s2) || s2.managerSiteIds.includes(inv.site_id) || s2.headSiteIds.includes(inv.site_id) || s2.leadTeamIds.length))
+      fail("forbidden", "보관 장소를 지정할 수 없습니다.");
+    const place = p.placeId ? ctx.db.get("storage_places", p.placeId) : void 0;
+    if (p.placeId && (!place || place.site_id !== inv.site_id)) fail("bad_input", "이 사이트의 보관 장소가 아닙니다.");
+    return { inventory: ctx.db.update("inventory_items", inv.id, { storage_place_id: (place == null ? void 0 : place.id) || "", location2: String((_a = p.location2) != null ? _a : inv.location2) }) };
+  }
+
+  // server/src/domain/frequent.ts
+  function frequentKeys(items, now, months, minOrders) {
+    const since = addMonths(now, -months).getTime();
+    const count = /* @__PURE__ */ new Map();
+    for (const it of items) {
+      if (it.status !== "ordered" && it.status !== "received") continue;
+      if (!it.cat_no_norm || !it.ordered_at) continue;
+      if (new Date(it.ordered_at).getTime() < since) continue;
+      const k = `${it.site_id}|${it.cat_no_norm}`;
+      count.set(k, (count.get(k) || 0) + 1);
+    }
+    const out = /* @__PURE__ */ new Set();
+    count.forEach((n, k) => n >= minOrders && out.add(k));
+    return out;
+  }
+
+  // server/src/handlers/inventory.ts
+  function list3(ctx) {
+    const st = getSettings(ctx);
+    const usages = ctx.db.all("inventory_usages").filter((u) => u.user_id === ctx.user.id).sort((a, b) => b.used_at.localeCompare(a.used_at)).slice(0, 50);
+    return {
+      items: ctx.db.all("inventory_items"),
+      myUsages: usages,
+      frequent: Array.from(frequentKeys(ctx.db.all("order_items"), ctx.now, st.freq_window_months, st.freq_min_orders))
+    };
+  }
+  var use = (ctx, p) => {
+    var _a;
+    return useStock(ctx, String(p.id), (_a = num(p.qty)) != null ? _a : 0);
+  };
+  var undoUse = (ctx, p) => undoUsage(ctx, String(p.usageId));
+  function canManage(ctx, siteId) {
+    const s2 = ctx.scope;
+    return isAdminish(s2) || s2.managerSiteIds.includes(siteId) || s2.headSiteIds.includes(siteId);
+  }
+  var TEMPS2 = ["RT", "4C", "-20C", "-80C", ""];
+  function adjust(ctx, p) {
+    var _a, _b;
+    let inv = ctx.db.get("inventory_items", p.id) || fail("not_found", "재고 항목을 찾을 수 없습니다.");
+    if (!canManage(ctx, inv.site_id)) fail("forbidden", "이 사이트 재고를 수정할 권한이 없습니다.");
+    const patch = {};
+    if ("storage_place_id" in p) patch.storage_place_id = String(p.storage_place_id || "");
+    if ("storage_temp" in p && TEMPS2.includes(p.storage_temp)) patch.storage_temp = p.storage_temp;
+    for (const k of ["location2", "location3", "product_name", "brand", "size", "category"]) if (k in p) patch[k] = String((_a = p[k]) != null ? _a : "").slice(0, 200);
+    if ("cat_no" in p) {
+      patch.cat_no = String((_b = p.cat_no) != null ? _b : "");
+      patch.cat_no_norm = catNorm(patch.cat_no);
+    }
+    if (Object.keys(patch).length) inv = ctx.db.update("inventory_items", inv.id, patch);
+    if ("quantity" in p) {
+      const q = num(p.quantity);
+      if (q === null || q < 0) fail("bad_input", "수량은 0 이상이어야 합니다.");
+      audit(ctx, "inventory", inv.id, "adjust", String(inv.quantity), String(q), String(p.reason || ""));
+      inv = setStockQty(ctx, inv, q);
+    }
+    return { inventory: inv };
+  }
+  function create(ctx, p) {
+    var _a;
+    const siteId = String(p.site_id || "");
+    if (!ctx.db.get("sites", siteId)) fail("bad_input", "사이트를 고르세요.");
+    if (!canManage(ctx, siteId)) fail("forbidden", "이 사이트 재고를 추가할 권한이 없습니다.");
+    const name = String(p.product_name || "").trim();
+    if (!name) fail("bad_input", "품명을 입력하세요.");
+    const q = (_a = num(p.quantity)) != null ? _a : 0;
+    const inv = ctx.db.insert("inventory_items", {
+      id: `inv_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      site_id: siteId,
+      category: String(p.category || ""),
+      product_name: name,
+      brand: String(p.brand || ""),
+      cat_no: String(p.cat_no || ""),
+      cat_no_norm: catNorm(p.cat_no),
+      size: String(p.size || ""),
+      storage_temp: TEMPS2.includes(p.storage_temp) ? p.storage_temp : "",
+      quantity: 0,
+      storage_place_id: String(p.storage_place_id || ""),
+      location2: "",
+      location3: "",
+      exp_category: "",
+      last_received_at: "",
+      source_item_id: "",
+      zero_since: ""
+    });
+    return { inventory: setStockQty(ctx, inv, q) };
+  }
+
+  // server/src/handlers/notify.ts
+  function resolveGroups(ctx, groups, userIds) {
+    const users = ctx.db.all("users").filter((u) => u.active);
+    const teams = ctx.db.all("teams");
+    const sites = ctx.db.all("sites");
+    const out = [...userIds];
+    for (const g of groups || []) {
+      if (g.type === "all") out.push(...users.map((u) => u.id));
+      if (g.type === "team") out.push(...users.filter((u) => u.team_id === g.id).map((u) => u.id));
+      if (g.type === "site") out.push(...users.filter((u) => u.work_site_id === g.id).map((u) => u.id));
+      if (g.type === "role") {
+        if (g.id === "site_admin" || g.id === "admin_officer") out.push(...users.filter((u) => (u.roles || []).includes(g.id)).map((u) => u.id));
+        if (g.id === "team_lead") out.push(...teams.filter((t) => t.active).map((t) => t.lead_user_id));
+        if (g.id === "common_manager") out.push(...sites.filter((s2) => s2.active).map((s2) => s2.manager_user_id));
+        if (g.id === "site_head") out.push(...sites.filter((s2) => s2.active).map((s2) => s2.head_user_id));
+        if (g.id === "enrolled") out.push(...users.filter((u) => u.enrollment !== "graduated").map((u) => u.id));
+      }
+    }
+    const active = new Set(users.map((u) => u.id));
+    return uniq(out.filter((id) => id && active.has(id)));
+  }
+  function canSend(ctx) {
+    if (!(isAdminish(ctx.scope) || hasApproval(ctx.scope))) fail("forbidden", "알림을 보낼 권한이 없습니다.");
+  }
+  function preview(ctx, p) {
+    if (p.event) {
+      const items = loadItems(ctx, p.ids);
+      return previewRecipients(ctx, p.event, items);
+    }
+    const ids = resolveGroups(ctx, p.groups || [], p.user_ids || []);
+    const emails = uniq(ctx.db.all("users").filter((u) => ids.includes(u.id) && u.email).map((u) => u.email.toLowerCase()));
+    return { count: ids.length, emailCount: emails.length, quota: emailQuota(ctx) };
+  }
+  function send(ctx, p) {
+    canSend(ctx);
+    const subject = String(p.subject || "").trim().slice(0, 200);
+    const body = String(p.body || "").trim().slice(0, 5e3);
+    if (!subject || !body) fail("bad_input", "제목과 내용을 입력하세요.");
+    const ids = resolveGroups(ctx, p.groups || [], p.user_ids || []);
+    if (!ids.length) fail("bad_input", "받는 사람이 없습니다.");
+    const count = broadcast(ctx, ids, "manual", subject, body, !!p.email);
+    const row = ctx.db.insert("notifications", {
+      id: newId("ntf"),
+      sender_id: ctx.user.id,
+      subject,
+      body,
+      groups: p.groups || [],
+      user_ids: p.user_ids || [],
+      recipient_count: count,
+      emailed: !!p.email,
+      sent_at: kstIso(ctx.now)
+    });
+    return { notification: row };
+  }
+  function history(ctx) {
+    canSend(ctx);
+    return { notifications: ctx.db.all("notifications").slice().sort((a, b) => b.sent_at.localeCompare(a.sent_at)).slice(0, 50) };
+  }
+  function inbox(ctx) {
+    const rows = ctx.db.all("inbox").filter((r) => r.user_id === ctx.user.id).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return { items: rows.slice(0, 100), unread: rows.filter((r) => !r.read).length };
+  }
+  function markRead(ctx, p) {
+    const ids = Array.isArray(p == null ? void 0 : p.ids) ? p.ids : null;
+    let n = 0;
+    for (const r of ctx.db.all("inbox")) {
+      if (r.user_id !== ctx.user.id || r.read) continue;
+      if (ids && !ids.includes(r.id)) continue;
+      ctx.db.update("inbox", r.id, { read: true });
+      n++;
+    }
+    return { updated: n };
+  }
+  function canSee(ctx, itemId) {
+    const it = loadItem(ctx, itemId);
+    const s2 = ctx.scope;
+    const ok = it.requester_id === ctx.user.id || isAdminish(s2) || approvalRole(s2, it) !== null || headCanEdit(s2, it) || canReceive(s2, it);
+    if (!ok) fail("forbidden", "이 품목을 볼 권한이 없습니다.");
+    return it;
+  }
+  function itemThread(ctx, p) {
+    const it = canSee(ctx, String(p.itemId));
+    return {
+      item: it,
+      comments: ctx.db.all("comments").filter((c) => c.item_id === it.id).sort((a, b) => a.created_at.localeCompare(b.created_at)),
+      history: ctx.db.all("audit_logs").filter((a) => a.entity === "order_item" && a.entity_id === it.id).sort((a, b) => a.at.localeCompare(b.at))
+    };
+  }
+  function addComment(ctx, p) {
+    const it = canSee(ctx, String(p.itemId));
+    const body = String(p.body || "").trim().slice(0, 2e3);
+    if (!body) fail("bad_input", "메모를 입력하세요.");
+    const c = ctx.db.insert("comments", { id: newId("cmt"), item_id: it.id, user_id: ctx.user.id, body, created_at: kstIso(ctx.now) });
+    return { comment: c };
+  }
+
+  // server/src/handlers/settings.ts
+  var s = (v, max = 200) => String(v != null ? v : "").trim().slice(0, max);
+  var userExists = (ctx, id) => !id || !!ctx.db.get("users", id) || fail("bad_input", "선택한 사용자를 찾을 수 없습니다.");
+  function teamSave(ctx, p) {
+    requireAdmin(ctx);
+    userExists(ctx, s(p.lead_user_id));
+    const name = s(p.name);
+    if (!name) fail("bad_input", "팀 이름을 입력하세요.");
+    const patch = { name, lead_user_id: s(p.lead_user_id), active: p.active !== false };
+    if (p.id) {
+      const cur = ctx.db.get("teams", p.id) || fail("not_found", "팀을 찾을 수 없습니다.");
+      audit(ctx, "team", p.id, "update", JSON.stringify({ name: cur.name, lead: cur.lead_user_id }), JSON.stringify(patch));
+      return { team: ctx.db.update("teams", p.id, patch) };
+    }
+    const order2 = ctx.db.all("teams").length + 1;
+    return { team: ctx.db.insert("teams", { id: newId("team"), sort_order: order2, ...patch }) };
+  }
+  function siteSave(ctx, p) {
+    requireAdmin(ctx);
+    userExists(ctx, s(p.manager_user_id));
+    userExists(ctx, s(p.head_user_id));
+    const patch = {
+      name: s(p.name),
+      manager_user_id: s(p.manager_user_id),
+      head_user_id: s(p.head_user_id),
+      ship_label: s(p.ship_label),
+      hint: s(p.hint),
+      active: p.active !== false
+    };
+    if (!patch.name) fail("bad_input", "사이트 이름을 입력하세요.");
+    if (p.id) {
+      ctx.db.get("sites", p.id) || fail("not_found", "사이트를 찾을 수 없습니다.");
+      audit(ctx, "site", p.id, "update", "", JSON.stringify(patch));
+      return { site: ctx.db.update("sites", p.id, patch) };
+    }
+    return { site: ctx.db.insert("sites", { id: newId("site"), sort_order: ctx.db.all("sites").length + 1, ...patch }) };
+  }
+  var TEMPS3 = ["RT", "4C", "-20C", "-80C", ""];
+  function placeSave(ctx, p) {
+    requireAdmin(ctx);
+    const site = ctx.db.get("sites", s(p.site_id)) || fail("bad_input", "사이트를 고르세요.");
+    const name = s(p.name);
+    if (!name) fail("bad_input", "보관 장소 이름을 입력하세요.");
+    const temp = TEMPS3.includes(p.temp) ? p.temp : "";
+    if (p.id) return { place: ctx.db.update("storage_places", p.id, { name, temp }) };
+    const order2 = ctx.db.all("storage_places").filter((x) => x.site_id === site.id).length + 1;
+    return { place: ctx.db.insert("storage_places", { id: newId("plc"), site_id: site.id, name, temp, sort_order: order2 }) };
+  }
+  function placeRemove(ctx, p) {
+    requireAdmin(ctx);
+    if (ctx.db.all("inventory_items").some((i) => i.storage_place_id === p.id && i.quantity > 0))
+      fail("bad_state", "재고가 남아 있는 보관 장소는 지울 수 없습니다. 먼저 재고를 옮기세요.");
+    ctx.db.remove("storage_places", p.id);
+    return { removed: 1 };
+  }
+  function roundSave(ctx, p) {
+    requireAdmin(ctx);
+    const name = s(p.name);
+    const deadline = s(p.deadline_at).slice(0, 10);
+    if (!name) fail("bad_input", "차수 이름을 입력하세요.");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(deadline)) fail("bad_input", "마감일을 YYYY-MM-DD로 입력하세요.");
+    const status = ["open", "closed", "done"].includes(p.status) ? p.status : "open";
+    if (p.id) {
+      const cur = ctx.db.get("order_rounds", p.id) || fail("not_found", "차수를 찾을 수 없습니다.");
+      audit(ctx, "round", p.id, "update", `${cur.name} ${cur.deadline_at} ${cur.status}`, `${name} ${deadline} ${status}`);
+      return { round: ctx.db.update("order_rounds", p.id, { name, deadline_at: deadline, status }) };
+    }
+    const round = ctx.db.insert("order_rounds", { id: newId("rnd"), name, deadline_at: deadline, status });
+    prefillColumns(ctx, round.id);
+    return { round };
+  }
+  function prefillColumns(ctx, roundId) {
+    ctx.db.all("vendor_names").filter((v) => v.prefill_next_round).forEach((v, i) => ctx.db.insert("round_vendor_columns", { id: newId("col"), round_id: roundId, column_no: i + 1, vendor_name: v.name }));
+  }
+  function vendorSave(ctx, p) {
+    requireAdmin(ctx);
+    const name = s(p.name, 100);
+    if (!name) fail("bad_input", "업체 이름을 입력하세요.");
+    const patch = { name, contact: s(p.contact), prefill_next_round: !!p.prefill_next_round };
+    if (p.id) return { vendor: ctx.db.update("vendor_names", p.id, patch) };
+    if (ctx.db.all("vendor_names").some((v) => v.name === name)) fail("bad_input", "이미 있는 업체 이름입니다.");
+    return { vendor: ctx.db.insert("vendor_names", { id: newId("ven"), ...patch }) };
+  }
+  function vendorRemove(ctx, p) {
+    requireAdmin(ctx);
+    ctx.db.remove("vendor_names", p.id);
+    return { removed: 1 };
+  }
+  var OPTION_TYPES = ["product_group", "exp_type", "project_tag"];
+  function optionSave(ctx, p) {
+    requireAdmin(ctx);
+    const label = s(p.label, 100);
+    if (!label) fail("bad_input", "항목 이름을 입력하세요.");
+    if (p.id) return { option: ctx.db.update("options", p.id, { label, active: p.active !== false }) };
+    if (!OPTION_TYPES.includes(p.type)) fail("bad_input", "항목 종류가 올바르지 않습니다.");
+    const order2 = ctx.db.all("options").filter((o) => o.type === p.type).length + 1;
+    return { option: ctx.db.insert("options", { id: newId("opt"), type: p.type, label, sort_order: order2, active: true }) };
+  }
+  function optionRemove(ctx, p) {
+    requireAdmin(ctx);
+    ctx.db.remove("options", p.id);
+    return { removed: 1 };
+  }
+  function settingsSave(ctx, p) {
+    var _a, _b, _c, _d, _e;
+    requireAdmin(ctx);
+    const cur = getSettings(ctx);
+    const v = p.value || {};
+    const next = {
+      freq_window_months: Math.max(1, Math.min(36, (_a = num(v.freq_window_months)) != null ? _a : cur.freq_window_months)),
+      freq_min_orders: Math.max(1, Math.min(50, (_b = num(v.freq_min_orders)) != null ? _b : cur.freq_min_orders)),
+      auto_next_round: (_c = v.auto_next_round) != null ? _c : cur.auto_next_round,
+      deadline_reminder_email: (_d = v.deadline_reminder_email) != null ? _d : cur.deadline_reminder_email,
+      deadline_pending_reminder: (_e = v.deadline_pending_reminder) != null ? _e : cur.deadline_pending_reminder,
+      email_defaults: { ...cur.email_defaults, ...v.email_defaults || {} }
+    };
+    if (ctx.db.get("settings", "app")) ctx.db.update("settings", "app", { value: next });
+    else ctx.db.insert("settings", { id: "app", value: next });
+    audit(ctx, "settings", "app", "update", JSON.stringify(cur), JSON.stringify(next));
+    return { settings: next };
+  }
+  var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  function adminUsers(ctx) {
+    requireAdmin(ctx);
+    return { users: ctx.db.all("users") };
+  }
+  function upsertUser(ctx, p) {
+    const email = s(p.email).toLowerCase();
+    if (!EMAIL_RE.test(email)) fail("bad_input", `이메일 형식이 올바르지 않습니다: ${email || "(빈 값)"}`);
+    const name = s(p.name, 60);
+    if (!name) fail("bad_input", "이름을 입력하세요.");
+    const patch = {
+      name,
+      email,
+      team_id: s(p.team_id),
+      work_site_id: s(p.work_site_id),
+      enrollment: p.enrollment === "graduated" ? "graduated" : "enrolled",
+      active: p.active !== false
+    };
+    const dup = ctx.db.all("users").find((u2) => u2.email.toLowerCase() === email && u2.id !== p.id);
+    if (p.id) {
+      if (dup) fail("bad_input", `이미 등록된 이메일입니다: ${email}`);
+      if (p.id === ctx.user.id && !patch.active) fail("bad_input", "본인 로그인은 막을 수 없습니다.");
+      audit(ctx, "user", p.id, "update", "", JSON.stringify(patch));
+      return ctx.db.update("users", p.id, patch);
+    }
+    if (dup) return ctx.db.update("users", dup.id, patch);
+    const u = ctx.db.insert("users", {
+      id: newId("usr"),
+      roles: [],
+      registered_by: ctx.user.id,
+      registered_at: kstIso(ctx.now),
+      last_login_at: "",
+      ...patch
+    });
+    audit(ctx, "user", u.id, "register", "", email);
+    return u;
+  }
+  function userSave(ctx, p) {
+    requireAdmin(ctx);
+    return { user: upsertUser(ctx, p) };
+  }
+  function userBulk(ctx, p) {
+    requireAdmin(ctx);
+    const rows = Array.isArray(p.rows) ? p.rows : [];
+    if (!rows.length) fail("bad_input", "등록할 사람이 없습니다.");
+    if (rows.length > 200) fail("bad_input", "한 번에 200명까지 등록할 수 있습니다.");
+    return { users: rows.map((r) => upsertUser(ctx, r)) };
+  }
+  var ROLES = ["site_admin", "admin_officer"];
+  function userRoles(ctx, p) {
+    requireSiteAdmin(ctx);
+    const u = ctx.db.get("users", p.id) || fail("not_found", "사용자를 찾을 수 없습니다.");
+    const roles = (Array.isArray(p.roles) ? p.roles : []).filter((r) => ROLES.includes(r));
+    if (u.id === ctx.user.id && !roles.includes("site_admin")) {
+      const others = ctx.db.all("users").filter((x) => x.id !== u.id && x.active && (x.roles || []).includes("site_admin"));
+      if (!others.length) fail("bad_input", "사이트 관리자가 한 명은 있어야 합니다.");
+    }
+    audit(ctx, "user", u.id, "roles", JSON.stringify(u.roles), JSON.stringify(roles));
+    return { user: ctx.db.update("users", u.id, { roles }) };
+  }
+
+  // server/src/router.ts
+  var R = (fn) => ({ fn, write: false });
+  var W = (fn) => ({ fn, write: true });
+  var ROUTES = {
+    me: R((ctx) => bootstrap(ctx)),
+    myItems: R(myItems),
+    pastLookup: R(pastLookup),
+    "cart.add": W(cartAdd),
+    "cart.update": W(cartUpdate),
+    "cart.remove": W(cartRemove),
+    "cart.clear": W(cartClear),
+    "order.submit": W(submit),
+    "order.cancel": W(cancel),
+    "order.resubmit": W(resubmit),
+    approvalsList: R(list),
+    "approval.approve": W(approve),
+    "approval.revise": W(revise),
+    "approval.reject": W(reject),
+    "head.edit": W(headEdit),
+    "head.reject": W(headReject),
+    finalOrder: R(get),
+    "final.setColumn": W(setColumn),
+    "final.setQuote": W(setQuote),
+    "final.select": W(select),
+    "final.confirm": W(confirm),
+    "final.return": W(returnItems),
+    "final.order": W(order),
+    receivingList: R(list2),
+    "receive.full": W(full),
+    "receive.partial": W(partial),
+    "receive.undo": W(undo),
+    "receive.issue": W(issue),
+    "receive.setPlace": W(setPlace),
+    inventory: R(list3),
+    "inventory.use": W(use),
+    "inventory.undoUse": W(undoUse),
+    "inventory.adjust": W(adjust),
+    "inventory.create": W(create),
+    emailPreview: R(preview),
+    "notify.send": W(send),
+    notifyHistory: R(history),
+    inbox: R(inbox),
+    "inbox.markRead": W(markRead),
+    itemThread: R(itemThread),
+    "comments.add": W(addComment),
+    adminUsers: R(adminUsers),
+    "team.save": W(teamSave),
+    "site.save": W(siteSave),
+    "place.save": W(placeSave),
+    "place.remove": W(placeRemove),
+    "round.save": W(roundSave),
+    "vendor.save": W(vendorSave),
+    "vendor.remove": W(vendorRemove),
+    "option.save": W(optionSave),
+    "option.remove": W(optionRemove),
+    "settings.save": W(settingsSave),
+    "user.save": W(userSave),
+    "user.bulk": W(userBulk),
+    "user.roles": W(userRoles)
+  };
+  function bootstrap(ctx) {
+    const admin = isAdminish(ctx.scope);
+    const byOrder = (xs) => xs.slice().sort((a, b) => a.sort_order - b.sort_order);
+    return {
+      user: ctx.user,
+      scope: ctx.scope,
+      settings: getSettings(ctx),
+      teams: byOrder(ctx.db.all("teams")),
+      sites: byOrder(ctx.db.all("sites")),
+      places: byOrder(ctx.db.all("storage_places")),
+      rounds: ctx.db.all("order_rounds").slice().sort((a, b) => a.deadline_at.localeCompare(b.deadline_at)),
+      options: byOrder(ctx.db.all("options")),
+      directory: ctx.db.all("users").filter((u) => u.active || admin).map((u) => ({
+        id: u.id,
+        name: u.name,
+        team_id: u.team_id,
+        work_site_id: u.work_site_id,
+        ...admin ? { email: u.email } : {}
+      })),
+      emailQuota: emailQuota(ctx)
+    };
+  }
+  function makeCtx(env2, user) {
+    return { db: env2.db, mailer: env2.mailer, now: env2.now(), user, scope: computeScope(env2.db, user), appUrl: env2.appUrl };
+  }
+  function findActiveUser(env2, by) {
+    return env2.db.all("users").find((u) => u.active && (by.id ? u.id === by.id : u.email.toLowerCase() === by.email));
+  }
+  function login(env2, p) {
+    let user;
+    if ((p == null ? void 0 : p.devUserId) && env2.allowDevLogin) user = findActiveUser(env2, { id: String(p.devUserId) });
+    else {
+      const email = (p == null ? void 0 : p.idToken) ? env2.verifyIdToken(String(p.idToken)) : null;
+      if (!email) throw new AppError("auth_failed", "구글 로그인을 확인하지 못했습니다. 다시 시도하세요.");
+      user = findActiveUser(env2, { email: email.toLowerCase() });
+      if (!user) throw new AppError("unregistered", "등록되지 않은 이메일입니다. 행정담당자에게 등록을 요청하세요.");
+    }
+    if (!user) throw new AppError("unregistered", "등록되지 않은 사용자입니다.");
+    const token = randomToken();
+    env2.sessions.put(token, user.id);
+    const uid = user.id;
+    env2.db.transact(() => env2.db.update("users", uid, { last_login_at: kstIso(env2.now()) }));
+    return { token, me: bootstrap(makeCtx(env2, env2.db.get("users", uid))) };
+  }
+  function handle(env2, req) {
+    try {
+      if (!req || typeof req.action !== "string") throw new AppError("bad_request", "잘못된 요청입니다.");
+      if (req.action === "login") return { ok: true, data: login(env2, req.params) };
+      if (req.action === "logout") {
+        if (req.token) env2.sessions.remove(req.token);
+        return { ok: true, data: {} };
+      }
+      const route = ROUTES[req.action];
+      if (!route) throw new AppError("bad_request", `알 수 없는 요청: ${req.action}`);
+      const uid = req.token ? env2.sessions.get(req.token) : null;
+      if (!uid) throw new AppError("unauthorized", "로그인이 만료되었습니다. 다시 로그인하세요.");
+      const user = findActiveUser(env2, { id: uid });
+      if (!user) {
+        env2.sessions.remove(req.token);
+        throw new AppError("unauthorized", "로그인할 수 없는 계정입니다. 행정담당자에게 문의하세요.");
+      }
+      const params = req.params || {};
+      if (!route.write) return { ok: true, data: route.fn(makeCtx(env2, user), params) };
+      const data = env2.db.transact(() => {
+        const fresh = findActiveUser(env2, { id: uid });
+        if (!fresh) throw new AppError("unauthorized", "로그인할 수 없는 계정입니다.");
+        return route.fn(makeCtx(env2, fresh), params);
+      });
+      return { ok: true, data };
+    } catch (e) {
+      if (e instanceof AppError) return { ok: false, error: { code: e.code, message: e.message } };
+      const msg = e instanceof Error ? e.message : String(e);
+      return { ok: false, error: { code: "server_error", message: `서버 오류: ${msg}` } };
+    }
+  }
+
+  // server/gas/SheetsDb.ts
+  var CACHE_TTL = 600;
+  var CHUNK = 9e4;
+  var SheetsDb = class {
+    constructor() {
+      this.ss = SpreadsheetApp.getActiveSpreadsheet();
+      this.cache = CacheService.getScriptCache();
+      this.state = /* @__PURE__ */ new Map();
+      this.inTx = false;
+    }
+    sheet(t) {
+      const sh = this.ss.getSheetByName(t);
+      if (!sh) throw new Error(`시트 탭 '${t}'이 없습니다. Apps Script에서 setup을 실행하세요.`);
+      return sh;
+    }
+    st(t) {
+      let s2 = this.state.get(t);
+      if (!s2) {
+        s2 = { rows: null, header: [], dirty: /* @__PURE__ */ new Set(), appended: [], rewrite: false };
+        this.state.set(t, s2);
+      }
+      return s2;
+    }
+    readCache(t) {
+      const ver = this.cache.get(`v:${t}`);
+      if (!ver) return null;
+      const [v, n] = ver.split(":");
+      const keys = Array.from({ length: Number(n) }, (_, i) => `d:${t}:${v}:${i}`);
+      const got = this.cache.getAll(keys);
+      if (keys.some((k) => got[k] === void 0 || got[k] === null)) return null;
+      try {
+        return JSON.parse(keys.map((k) => got[k]).join(""));
+      } catch {
+        return null;
+      }
+    }
+    writeCache(t, rows) {
+      const json2 = JSON.stringify(rows);
+      const v = Date.now().toString(36);
+      const parts = {};
+      let n = 0;
+      for (let i = 0; i < json2.length; i += CHUNK) parts[`d:${t}:${v}:${n++}`] = json2.slice(i, i + CHUNK);
+      try {
+        this.cache.putAll(parts, CACHE_TTL + 60);
+        this.cache.put(`v:${t}`, `${v}:${n}`, CACHE_TTL);
+      } catch {
+        this.cache.remove(`v:${t}`);
+      }
+    }
+    load(t) {
+      const s2 = this.st(t);
+      if (s2.rows) return s2;
+      if (!this.inTx) {
+        const cached = this.readCache(t);
+        if (cached) {
+          s2.rows = cached;
+          s2.header = columnsOf(t);
+          return s2;
+        }
+      }
+      const values = this.sheet(t).getDataRange().getValues();
+      const header = (values[0] || []).map((h) => String(h).trim());
+      const cols = columnsOf(t);
+      const idx = cols.map((c) => header.indexOf(c));
+      const rows = [];
+      for (let r = 1; r < values.length; r++) {
+        const line = values[r];
+        if (!line.some((v) => v !== "" && v !== null)) continue;
+        rows.push(decodeRow(t, idx.map((i) => i < 0 ? "" : line[i])));
+      }
+      s2.rewrite = rows.length !== values.length - 1;
+      s2.rows = rows;
+      s2.header = header.length ? header : cols;
+      if (!this.inTx) this.writeCache(t, rows);
+      return s2;
+    }
+    all(t) {
+      const s2 = this.load(t);
+      return s2.rows;
+    }
+    get(t, id) {
+      return this.all(t).find((r) => r.id === id);
+    }
+    insert(t, row) {
+      if (!this.inTx) throw new Error("쓰기는 transact 안에서만 할 수 있습니다.");
+      const s2 = this.st(t);
+      const r = normalizeRow(t, row);
+      if (s2.rows) s2.rows.push(r);
+      s2.appended.push(r);
+      return r;
+    }
+    update(t, id, patch) {
+      if (!this.inTx) throw new Error("쓰기는 transact 안에서만 할 수 있습니다.");
+      const s2 = this.load(t);
+      const i = s2.rows.findIndex((r2) => r2.id === id);
+      if (i < 0) throw new Error(`${t} ${id} 없음`);
+      const r = { ...s2.rows[i], ...patch };
+      s2.rows[i] = r;
+      if (!s2.appended.some((a) => a.id === id)) s2.dirty.add(id);
+      else s2.appended = s2.appended.map((a) => a.id === id ? r : a);
+      return r;
+    }
+    remove(t, id) {
+      if (!this.inTx) throw new Error("쓰기는 transact 안에서만 할 수 있습니다.");
+      const s2 = this.load(t);
+      s2.rows = s2.rows.filter((r) => r.id !== id);
+      s2.appended = s2.appended.filter((r) => r.id !== id);
+      s2.rewrite = true;
+    }
+    encode(t, header, row) {
+      const types = SCHEMA[t];
+      return header.map((h) => h in types ? encodeCell(types[h], row[h]) : "");
+    }
+    flush() {
+      this.state.forEach((s2, t) => {
+        const touched = s2.rewrite || s2.dirty.size || s2.appended.length;
+        if (!touched) return;
+        const sh = this.sheet(t);
+        if (!s2.header.length) s2.header = columnsOf(t);
+        const width = s2.header.length;
+        if (s2.rows && (s2.rewrite || s2.dirty.size > 15)) {
+          const data = s2.rows.map((r) => this.encode(t, s2.header, r));
+          const last = sh.getLastRow();
+          if (last > 1) sh.getRange(2, 1, last - 1, Math.max(width, sh.getLastColumn())).clearContent();
+          if (data.length) sh.getRange(2, 1, data.length, width).setNumberFormat("@").setValues(data);
+        } else {
+          if (s2.rows && s2.dirty.size) {
+            const appendedIds = new Set(s2.appended.map((a) => a.id));
+            s2.rows.forEach((r, i) => {
+              if (s2.dirty.has(r.id) && !appendedIds.has(r.id)) sh.getRange(i + 2, 1, 1, width).setNumberFormat("@").setValues([this.encode(t, s2.header, r)]);
+            });
+          }
+          if (s2.appended.length) {
+            const data = s2.appended.map((r) => this.encode(t, s2.header, r));
+            sh.getRange(sh.getLastRow() + 1, 1, data.length, width).setNumberFormat("@").setValues(data);
+          }
+        }
+        this.cache.remove(`v:${t}`);
+      });
+      SpreadsheetApp.flush();
+    }
+    transact(fn) {
+      if (this.inTx) return fn();
+      const lock = LockService.getScriptLock();
+      if (!lock.tryLock(25e3)) throw new Error("다른 사용자의 저장이 진행 중입니다. 잠시 후 다시 시도하세요.");
+      const before = this.state;
+      try {
+        this.inTx = true;
+        this.state = /* @__PURE__ */ new Map();
+        const result = fn();
+        this.flush();
+        return result;
+      } catch (e) {
+        throw e;
+      } finally {
+        this.inTx = false;
+        this.state = /* @__PURE__ */ new Map();
+        void before;
+        lock.releaseLock();
+      }
+    }
+    // ── 설치용 ──
+    static ensureSheets() {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      const made = [];
+      for (const t of TABLES) {
+        let sh = ss.getSheetByName(t);
+        const cols = columnsOf(t);
+        if (!sh) {
+          sh = ss.insertSheet(t);
+          made.push(t);
+        }
+        const current = sh.getLastColumn() > 0 ? sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String) : [];
+        const missing = cols.filter((c) => !current.includes(c));
+        if (!current.filter(Boolean).length) sh.getRange(1, 1, 1, cols.length).setValues([cols]);
+        else if (missing.length) sh.getRange(1, current.length + 1, 1, missing.length).setValues([missing]);
+        const width = Math.max(cols.length, sh.getLastColumn());
+        sh.getRange(1, 1, sh.getMaxRows(), width).setNumberFormat("@");
+        sh.getRange(1, 1, 1, width).setFontWeight("bold").setBackground("#FAF8F3");
+        sh.setFrozenRows(1);
+      }
+      const blank = ss.getSheetByName("Sheet1") || ss.getSheetByName("시트1");
+      if (blank && blank.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(blank);
+      return made;
+    }
+    static clearCache() {
+      CacheService.getScriptCache().removeAll(TABLES.map((t) => `v:${t}`));
+    }
+  };
+
+  // server/src/seed.ts
+  var SEED_TEAMS = ["LBx", "Discovery + Multispecific", "CGT", "Immunomodulation", "Alzheimer's Disease", "Immunocytokine + Others"];
+  var SEED_SITES = [
+    { id: "site_81", name: "81동", ship_label: "강영임 - (서울대, 81동) 이혁주", hint: "중앙실험실 · 정제실 · 패닝룸 · 생공연" },
+    { id: "site_20", name: "20동", ship_label: "강영임 - (서울대, 20동) 박서연", hint: "RT · 시약장 · 4도 챔버 · 컬쳐룸" },
+    { id: "site_cichlid", name: "시클리드", ship_label: "강영임 - (구로) 남궁이서", hint: "실험실 · 셀방 · 창고" },
+    { id: "site_abion", name: "에이비온", ship_label: "강영임 - (에이비온) 이윤주", hint: "셀룸 · 915호 · 903호 · Cold Room" },
+    { id: "site_siheung", name: "시흥", ship_label: "강영임 - (시흥) 허남헌", hint: "" }
+  ];
+  var SEED_OPTIONS = {
+    product_group: ["Culture", "Etc", "Pipet", "Pipet tip", "Plasticwares", "Reagent", "Antibody", "DNA", "RNA", "kit", "buffer", "Medium", "Purification"],
+    exp_type: ["ABC assay", "Cell culture", "ELISA", "FACS", "IF", "Western blot", "qPCR", "cloning", "Transfection", "임상", "etc"],
+    project_tag: ["New Modality", "IFN", "asiRNA", "TCE", "Omomyc", "Extracellular vesicle", "In vivo"]
+  };
+  function seedBase(db, firstAdminEmail, now) {
+    if (!db.all("teams").length) SEED_TEAMS.forEach((name, i) => db.insert("teams", { id: `team_${i + 1}`, name, lead_user_id: "", active: true, sort_order: i + 1 }));
+    if (!db.all("sites").length) SEED_SITES.forEach((s2, i) => db.insert("sites", { ...s2, manager_user_id: "", head_user_id: "", active: true, sort_order: i + 1 }));
+    if (!db.all("options").length)
+      Object.keys(SEED_OPTIONS).forEach((type) => SEED_OPTIONS[type].forEach((label, i) => db.insert("options", { id: newId("opt"), type, label, sort_order: i + 1, active: true })));
+    if (!db.get("settings", "app")) db.insert("settings", { id: "app", value: DEFAULT_SETTINGS });
+    const email = firstAdminEmail.trim().toLowerCase();
+    if (email && !db.all("users").some((u) => u.email.toLowerCase() === email)) {
+      db.insert("users", {
+        id: newId("usr"),
+        name: "사이트 관리자",
+        email,
+        roles: ["site_admin", "admin_officer"],
+        team_id: "",
+        work_site_id: "",
+        enrollment: "enrolled",
+        active: true,
+        registered_by: "setup",
+        registered_at: kstIso(now),
+        last_login_at: ""
+      });
+    }
+  }
+
+  // server/src/jobs.ts
+  function nextRoundName(deadline, existing) {
+    const month = Number(deadline.slice(5, 7));
+    let n = 1;
+    while (existing.some((r) => r.name === `${month}월 ${n}차`)) n++;
+    return `${month}월 ${n}차`;
+  }
+  function dailyJobs(ctx) {
+    const st = getSettings(ctx);
+    const log = [];
+    const rounds = ctx.db.all("order_rounds");
+    for (const r of rounds) {
+      if (r.status === "open" && deadlineEnd(r.deadline_at).getTime() < ctx.now.getTime()) {
+        ctx.db.update("order_rounds", r.id, { status: "closed" });
+        log.push(`closed ${r.name}`);
+      }
+    }
+    if (st.auto_next_round && !currentRound(ctx.db.all("order_rounds"), ctx.now)) {
+      const last = ctx.db.all("order_rounds").map((r) => r.deadline_at).sort().pop();
+      let base = last ? deadlineEnd(last) : ctx.now;
+      let next = new Date(base.getTime() + 14 * 864e5);
+      while (next.getTime() < ctx.now.getTime()) next = new Date(next.getTime() + 14 * 864e5);
+      const date = kstDate(next);
+      const round = ctx.db.insert("order_rounds", { id: newId("rnd"), name: nextRoundName(date, ctx.db.all("order_rounds")), deadline_at: date, status: "open" });
+      prefillColumns(ctx, round.id);
+      log.push(`created ${round.name}`);
+    }
+    const cur = currentRound(ctx.db.all("order_rounds"), ctx.now);
+    if (cur && dday(cur.deadline_at, ctx.now) === 1) {
+      const users = ctx.db.all("users").filter((u) => u.active && u.enrollment !== "graduated").map((u) => u.id);
+      broadcast(ctx, users, "deadline", `${cur.name} 주문 마감이 내일입니다`, `${cur.name} 주문 요청은 내일(${cur.deadline_at}) 자정까지 승인 요청해 주세요.`, st.deadline_reminder_email);
+      log.push("deadline notice");
+      if (st.deadline_pending_reminder) {
+        const pending = ctx.db.all("order_items").filter((i) => i.status === "pending");
+        deliver(ctx, pending.map((it) => ({ userIds: approverIdsOf(ctx.db, it), kind: "deadline_pending", title: "승인 대기 중인 품목이 있습니다", lines: [`${it.product_name} × ${it.quantity}`] })), st.deadline_reminder_email);
+        log.push(`pending reminder ${pending.length}`);
+      }
+    }
+    return log;
+  }
+
+  // server/gas/entry.ts
+  var props = () => PropertiesService.getScriptProperties();
+  var SESSION_TTL = 6 * 3600;
+  var sessions = {
+    get: (t) => CacheService.getScriptCache().get(`sess:${t}`),
+    put: (t, uid) => CacheService.getScriptCache().put(`sess:${t}`, uid, SESSION_TTL),
+    remove: (t) => CacheService.getScriptCache().remove(`sess:${t}`)
+  };
+  var mailer = {
+    quota: () => MailApp.getRemainingDailyQuota(),
+    send: (m) => {
+      var _a;
+      const to = m.to && m.to.length ? m.to.join(",") : Session.getEffectiveUser().getEmail();
+      MailApp.sendEmail({ to, bcc: (_a = m.bcc) == null ? void 0 : _a.join(","), subject: m.subject, body: m.body, name: "물품 관리" });
+    }
+  };
+  function verifyIdToken(idToken) {
+    const clientId = props().getProperty("GOOGLE_CLIENT_ID");
+    if (!clientId) throw new Error("스크립트 속성 GOOGLE_CLIENT_ID가 없습니다.");
+    const res = UrlFetchApp.fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`, { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) return null;
+    const info = JSON.parse(res.getContentText());
+    if (info.aud !== clientId) return null;
+    if (info.email_verified !== "true" && info.email_verified !== true) return null;
+    if (!["accounts.google.com", "https://accounts.google.com"].includes(info.iss)) return null;
+    if (Number(info.exp) * 1e3 < Date.now()) return null;
+    return String(info.email || "").toLowerCase() || null;
+  }
+  function env() {
+    return { db: new SheetsDb(), mailer, sessions, verifyIdToken, now: () => /* @__PURE__ */ new Date(), appUrl: props().getProperty("APP_URL") || "" };
+  }
+  function json(o) {
+    return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+  }
+  function doPost(e) {
+    let req;
+    try {
+      req = JSON.parse(e.postData.contents);
+    } catch {
+      return json({ ok: false, error: { code: "bad_request", message: "잘못된 요청입니다." } });
+    }
+    return json(handle(env(), req));
+  }
+  function doGet() {
+    return json({ ok: true, data: { service: "물품 관리 API", time: (/* @__PURE__ */ new Date()).toISOString() } });
+  }
+  function setup() {
+    const made = SheetsDb.ensureSheets();
+    SheetsDb.clearCache();
+    const db = new SheetsDb();
+    db.transact(() => seedBase(db, props().getProperty("FIRST_ADMIN_EMAIL") || "", /* @__PURE__ */ new Date()));
+    installTriggers();
+    const msg = `준비 완료. 새로 만든 탭: ${made.join(", ") || "없음"}`;
+    Logger.log(msg);
+    return msg;
+  }
+  function installTriggers() {
+    for (const t of ScriptApp.getProjectTriggers()) if (t.getHandlerFunction() === "dailyJobs") ScriptApp.deleteTrigger(t);
+    ScriptApp.newTrigger("dailyJobs").timeBased().everyDays(1).atHour(9).inTimezone("Asia/Seoul").create();
+  }
+  function dailyJobs2() {
+    const e = env();
+    const system = {
+      id: "system",
+      name: "물품 관리",
+      email: "",
+      roles: ["site_admin"],
+      team_id: "",
+      work_site_id: "",
+      enrollment: "enrolled",
+      active: true,
+      registered_by: "",
+      registered_at: "",
+      last_login_at: ""
+    };
+    const log = e.db.transact(() => dailyJobs({ db: e.db, mailer, now: /* @__PURE__ */ new Date(), user: system, scope: computeScope(e.db, system), appUrl: e.appUrl }));
+    Logger.log(log.join("\n"));
+  }
+  function clearCache() {
+    SheetsDb.clearCache();
+  }
+  function onEdit(e) {
+    try {
+      const name = e.range.getSheet().getName();
+      if (TABLES.includes(name)) CacheService.getScriptCache().remove(`v:${name}`);
+    } catch {
+    }
+  }
+  return __toCommonJS(entry_exports);
+})();
+
+function doPost(e) { return LabApp.doPost(e); }
+function doGet(e) { return LabApp.doGet(e); }
+function setup(e) { return LabApp.setup(e); }
+function installTriggers(e) { return LabApp.installTriggers(e); }
+function dailyJobs(e) { return LabApp.dailyJobs(e); }
+function clearCache(e) { return LabApp.clearCache(e); }
+function onEdit(e) { return LabApp.onEdit(e); }
