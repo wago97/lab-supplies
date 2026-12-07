@@ -23,10 +23,12 @@
 1. [sheets.new](https://sheets.new)에서 새 스프레드시트를 만들고 이름을 `물품 관리 DB`로 바꿉니다.
 2. 메뉴 **확장 프로그램 → Apps Script**를 엽니다.
 3. 왼쪽 **⚙ 프로젝트 설정**에서 **“편집기에서 ‘appsscript.json’ 매니페스트 파일 표시”**를 켭니다.
-4. 왼쪽 **편집기(<>)** 로 돌아와서
+4. 왼쪽 **편집기(<>)** 로 돌아와서 (시계 모양 ‘프로젝트 기록’ 화면에서는 고칠 수 없습니다)
    - `Code.gs`의 내용을 모두 지우고, 이 저장소의 **`apps-script/Code.js`** 내용을 통째로 붙여넣습니다.
-   - `appsscript.json`의 내용을 이 저장소의 **`apps-script/appsscript.json`** 내용으로 바꿉니다.
+   - `appsscript.json`의 내용을 모두 지우고, 이 저장소의 **`apps-script/appsscript.json`** 내용으로 바꿉니다.
+     처음 들어 있는 기본값(`timeZone` · `dependencies` · `exceptionLogging` · `runtimeVersion`만 있는 것)을 그대로 두면 안 됩니다.
    - 💾 저장.
+   - **확인**: appsscript.json에 `"oauthScopes"`와 `"webapp"`이 보이고, Code.gs 첫 줄이 `// ⚠️ 자동 생성 파일입니다…`, 맨 끝 줄들에 `function doPost(e)` · `function setup(e)`가 있으면 맞습니다.
 5. **⚙ 프로젝트 설정 → 스크립트 속성 → 스크립트 속성 추가**로 세 개를 넣습니다.
    - `GOOGLE_CLIENT_ID` = ② OAuth 클라이언트 ID
    - `FIRST_ADMIN_EMAIL` = 처음 로그인할 사이트 관리자 이메일 (보통 본인 Gmail)
