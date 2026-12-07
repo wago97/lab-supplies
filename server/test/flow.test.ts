@@ -223,3 +223,12 @@ describe('설정 권한', () => {
     expect(db.all('users').filter((u) => u.email === 'new@lab.test').length).toBe(1);
   });
 });
+
+describe('팀 없는 사용자', () => {
+  it('공용물품은 팀 없이도 담을 수 있고, 개인물품은 팀이 필요하다', () => {
+    const { as, admin } = makeEnv();
+    const a = as(admin.id);
+    expect(a('cart.add', { ...ITEM, kind: 'common', team_id: '' }).items[0].team_id).toBe('');
+    expect(() => a('cart.add', { ...ITEM, team_id: '' })).toThrow(/팀/);
+  });
+});

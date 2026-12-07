@@ -1,0 +1,48 @@
+// API 호출. VITE_API_MODE=mock이면 브라우저 안에서 같은 서버 코드를 돌린다(구글 설정 없이 시험용).
+import type { ApiResponse } from '../../../server/src/router';
+
+export const MOCK = import.meta.env.VITE_API_MODE === 'mock';
+const API_URL = import.meta.env.VITE_API_URL as string | undefined;
+const TOKEN_KEY = 'ls_token';
+
+export class ApiError extends Error {
+  constructor(public code: string, message: string) {
+    super(message);
+  }
+}
+
+export const getToken = () => localStorage.getItem(TOKEN_KEY) || '';
+export const setToken = (t: string) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
+
+let onUnauthorized: () => void = () => {};
+export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
+
+async function send(body: unknown): Promise<ApiResponse> {
+  if (MOCK) {
+    const { mockHandle } = await import('./mock');
+    await new Promise((r) => setTimeout(r, 120));
+    return mockHandle(JSON.parse(JSON.stringify(body)));
+  }
+  if (!API_URL) throw new ApiError('config', 'VITE_API_URL이 설정되지 않았습니다. SETUP.md를 확인하세요.');
+  let res: Response;
+  try {
+    // text/plain으로 보내면 브라우저가 사전 요청(preflight)을 하지 않아 Apps Script와 바로 통신된다
+    res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' });
+  } catch {
+    throw new ApiError('network', '서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.');
+  }
+  if (!res.ok) throw new ApiError('network', `서버 응답 오류 (${res.status})`);
+  return res.json();
+}
+
+export async function api<T = any>(action: string, params?: unknown): Promise<T> {
+  const r = await send({ action, token: getToken(), params });
+  if (!r.ok) {
+    if (r.error.code === 'unauthorized') {
+      setToken('');
+      onUnauthorized();
+    }
+    throw new ApiError(r.error.code, r.error.message);
+  }
+  return r.data as T;
+}

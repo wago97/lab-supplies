@@ -186,6 +186,7 @@ var LabApp = (() => {
   var TEMPS = ["RT", "4C", "-20C", "-80C", ""];
   var str = (v, max = 300) => String(v != null ? v : "").trim().slice(0, max);
   function cleanItemInput(ctx, p, partial2 = false) {
+    var _a;
     const out = {};
     const has = (k) => !partial2 || k in p;
     if (has("kind")) {
@@ -200,8 +201,9 @@ var LabApp = (() => {
     }
     if (has("team_id")) {
       const team = ctx.db.get("teams", str(p.team_id) || ctx.user.team_id);
-      if (!team) fail("bad_input", "팀을 고르세요.");
-      out.team_id = team.id;
+      const kind = (_a = out.kind) != null ? _a : p.kind;
+      if (!team && kind !== "common") fail("bad_input", "팀을 고르세요.");
+      out.team_id = (team == null ? void 0 : team.id) || "";
     }
     if (has("product_name")) {
       out.product_name = str(p.product_name);
@@ -617,7 +619,6 @@ ${ctx.appUrl}` });
         requested_quantity: input.quantity,
         received_qty: 0
       });
-      if (row.kind === "common" && !line.team_id) row.team_id = ctx.user.team_id;
       return ctx.db.insert("order_items", row);
     });
     return { items: added };
@@ -1689,6 +1690,7 @@ ${ctx.appUrl}` });
         rows.push(decodeRow(t, idx.map((i) => i < 0 ? "" : line[i])));
       }
       s2.rewrite = rows.length !== values.length - 1;
+      rows.push(...s2.appended);
       s2.rows = rows;
       s2.header = header.length ? header : cols;
       if (!this.inTx) this.writeCache(t, rows);
@@ -1763,7 +1765,6 @@ ${ctx.appUrl}` });
       if (this.inTx) return fn();
       const lock = LockService.getScriptLock();
       if (!lock.tryLock(25e3)) throw new Error("다른 사용자의 저장이 진행 중입니다. 잠시 후 다시 시도하세요.");
-      const before = this.state;
       try {
         this.inTx = true;
         this.state = /* @__PURE__ */ new Map();
@@ -1775,7 +1776,6 @@ ${ctx.appUrl}` });
       } finally {
         this.inTx = false;
         this.state = /* @__PURE__ */ new Map();
-        void before;
         lock.releaseLock();
       }
     }

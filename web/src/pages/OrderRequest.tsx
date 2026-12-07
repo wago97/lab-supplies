@@ -1,0 +1,410 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../api/client';
+import { useAct, useSession } from '../lib/session';
+import { useConfirm } from '../components/Confirm';
+import { useCurrentRound } from '../components/AppShell';
+import { Kind, SourceChip, StatusChip, Tag } from '../components/Chips';
+import { Icon } from '../components/Icons';
+import { amountOf, dateKo, mmdd, sum, TEMP, TEMP_OPTIONS, won } from '../lib/format';
+import { catNorm } from '../../../server/src/domain/catNorm';
+import type { OrderItem, Temp } from '../../../server/src/types';
+
+type Form = {
+  product_name: string; cat_no: string; brand: string; size: string; quantity: string; product_group: string; exp_type: string;
+  project_tag: string; storage_temp: Temp; note: string; requester_quote_price: string;
+};
+const EMPTY: Form = { product_name: '', cat_no: '', brand: '', size: '', quantity: '1', product_group: '', exp_type: '', project_tag: '', storage_temp: '', note: '', requester_quote_price: '' };
+type Past = { product_name: string; cat_no: string; brand: string; size: string; product_group: string; storage_temp: Temp; exp_type: string; last_price: number | null; last_at: string };
+
+export function OrderRequest() {
+  const { me, name, siteName, teamName } = useSession();
+  const act = useAct();
+  const confirm = useConfirm();
+  const cur = useCurrentRound();
+  const [params, setParams] = useSearchParams();
+  const q = useQuery({ queryKey: ['myItems'], queryFn: () => api<{ items: OrderItem[]; stock: Record<string, number> }>('myItems') });
+  const items = q.data?.items || [];
+  const stock = q.data?.stock || {};
+  const cart = items.filter((i) => i.status === 'cart').sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const fixable = items.filter((i) => i.status === 'revision_requested' && i.revision_to === 'requester');
+  const pending = items.filter((i) => i.status === 'pending');
+
+  const activeSites = me.sites.filter((s) => s.active);
+  const activeTeams = me.teams.filter((t) => t.active);
+  const [kind, setKind] = useState<'common' | 'personal'>('personal');
+  const [siteId, setSiteId] = useState(me.user.work_site_id || activeSites[0]?.id || '');
+  const [teamId, setTeamId] = useState(me.user.team_id || activeTeams[0]?.id || '');
+  const [f, setF] = useState<Form>(EMPTY);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [fixId, setFixId] = useState<string | null>(null);
+  const [ack, setAck] = useState(false);
+  const [past, setPast] = useState<Past[]>([]);
+  const [pastPick, setPastPick] = useState<Past | null>(null);
+  const [acOpen, setAcOpen] = useState(false);
+  const [paste, setPaste] = useState<string | null>(null);
+  const [err, setErr] = useState('');
+  const set = (k: keyof Form, v: string) => setF((x) => ({ ...x, [k]: v }));
+  const opts = (type: string) => me.options.filter((o) => o.type === type && o.active);
+
+  // 이전 주문 찾기 (품명 · Cat#)
+  useEffect(() => {
+    const term = f.product_name.trim();
+    if (term.length < 2 || pastPick?.product_name === term) { setPast([]); return; }
+    const t = setTimeout(() => api<{ results: Past[] }>('pastLookup', { q: term }).then((r) => setPast(r.results)).catch(() => {}), 250);
+    return () => clearTimeout(t);
+  }, [f.product_name, pastPick]);
+
+  // 홈에서 '수정하기'로 들어온 경우
+  useEffect(() => {
+    const id = params.get('fix');
+    const it = id && fixable.find((i) => i.id === id);
+    if (it) { loadInto(it, 'fix'); setParams({}, { replace: true }); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params, fixable.length]);
+
+  function loadInto(it: OrderItem, mode: 'edit' | 'fix') {
+    setKind(it.kind); setSiteId(it.site_id); setTeamId(it.team_id);
+    setF({
+      product_name: it.product_name, cat_no: it.cat_no, brand: it.brand, size: it.size, quantity: String(it.quantity), product_group: it.product_group,
+      exp_type: it.exp_type, project_tag: it.project_tag, storage_temp: it.storage_temp, note: it.note,
+      requester_quote_price: it.requester_quote_price === null ? '' : String(it.requester_quote_price),
+    });
+    setAck(it.inventory_ack);
+    setEditId(mode === 'edit' ? it.id : null);
+    setFixId(mode === 'fix' ? it.id : null);
+    setPastPick(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  const reset = () => { setF(EMPTY); setEditId(null); setFixId(null); setAck(false); setPastPick(null); setErr(''); };
+
+  const shipSite = siteId;
+  const dupQty = f.cat_no ? stock[`${shipSite}|${catNorm(f.cat_no)}`] || 0 : 0;
+  const needAck = dupQty > 0 && !ack;
+  const site = me.sites.find((s) => s.id === siteId);
+  const payload = () => ({
+    kind, site_id: siteId, team_id: kind === 'personal' ? teamId : me.user.team_id || teamId, ...f, inventory_ack: ack,
+    requester_quote_price: f.requester_quote_price,
+  });
+  const valid = f.product_name.trim() && f.size.trim() && Number(f.quantity) > 0 && siteId && (kind === 'common' || teamId);
+
+  const add = async () => {
+    setErr('');
+    if (!valid) { setErr('품목명 · 용량 · 수량을 입력하세요.'); return; }
+    if (needAck) { setErr('재고 중복을 확인하고 ‘확인했고 그래도 요청’을 체크하세요.'); return; }
+    if (fixId) {
+      const it = fixable.find((i) => i.id === fixId)!;
+      confirm({
+        title: '고친 내용으로 다시 승인 요청할까요?',
+        lines: [f.product_name, `수량 ${it.quantity} → ${f.quantity}`, `승인자: ${approverText(kind, siteId, teamId)}`],
+        email: { event: 'submit', preview: { event: 'submit', ids: [fixId] } },
+        run: (r) => act('order.resubmit', { id: fixId, patch: payload(), email: r.email }, '다시 승인 요청했습니다').then(reset),
+      });
+      return;
+    }
+    if (editId) await act('cart.update', { id: editId, patch: payload() }, '고쳤습니다');
+    else await act('cart.add', payload(), '담았습니다');
+    reset();
+  };
+
+  function approverText(k: string, s: string, t: string) {
+    if (k === 'personal') {
+      const team = me.teams.find((x) => x.id === t);
+      return `${team?.name || ''} 팀장${team?.lead_user_id ? ` ${name(team.lead_user_id)}` : ' (지정 필요)'}`;
+    }
+    const st = me.sites.find((x) => x.id === s);
+    const who = [st?.manager_user_id, st?.head_user_id].filter(Boolean).map((id) => name(id!));
+    return `${st?.name || ''} 공용물품 관리자 · 동장${who.length ? ` (${who.join(', ')})` : ' (지정 필요)'}`;
+  }
+
+  const routes = useMemo(() => {
+    const m = new Map<string, number>();
+    cart.forEach((c) => { const k = approverText(c.kind, c.site_id, c.team_id); m.set(k, (m.get(k) || 0) + 1); });
+    return Array.from(m.entries());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart, me]);
+  const total = sum(cart.map(amountOf));
+  const unknown = cart.filter((c) => c.ref_price === null).length;
+  const unacked = cart.filter((c) => c.cat_no_norm && (stock[`${c.site_id}|${c.cat_no_norm}`] || 0) > 0 && !c.inventory_ack);
+  const missingApprover = cart.filter((c) => approverText(c.kind, c.site_id, c.team_id).includes('지정 필요'));
+
+  const submit = () =>
+    confirm({
+      title: `담은 품목 ${cart.length}건을 승인 요청할까요?`,
+      wide: cart.length > 6,
+      lines: [
+        `주문 차수: ${cur ? `${cur.round.name} · ${dateKo(cur.round.deadline_at)} 마감` : '다음 차수(미정)'}`,
+        ...routes.map(([k, n]) => `${k} · ${n}건`),
+        `예상 금액 ${won(total)}${unknown ? ` · 미정 ${unknown}건` : ''}`,
+        ...cart.map((c) => `· ${c.product_name} × ${c.quantity}`),
+      ],
+      body: missingApprover.length ? <div className="warn">승인자가 지정되지 않은 품목 {missingApprover.length}건이 있습니다. 행정담당자가 지정할 때까지 승인 대기로 남습니다.</div> : undefined,
+      email: { event: 'submit', preview: { event: 'submit', ids: cart.map((c) => c.id) } },
+      run: (r) => act('order.submit', { ids: cart.map((c) => c.id), email: r.email }, (x: any) => `승인 요청했습니다 · ${x.items.length}건`),
+    });
+
+  const clearAll = () =>
+    confirm({
+      title: '담은 품목을 모두 비울까요?',
+      lines: [`${cart.length}건`, ...cart.map((c) => `· ${c.product_name} × ${c.quantity}`)],
+      irreversible: true,
+      run: () => act('cart.clear', {}, '모두 비웠습니다').then(reset),
+    });
+
+  const cancelReq = (it: OrderItem) =>
+    confirm({
+      title: '이 요청을 취소할까요?',
+      lines: [it.product_name, `${it.quantity}개 · ${STATUS_TXT(it)}`],
+      irreversible: true,
+      run: () => act('order.cancel', { ids: [it.id] }, '요청을 취소했습니다'),
+    });
+
+  const pastePreview = useMemo(() => parseTsv(paste || ''), [paste]);
+  const doPaste = async () => {
+    if (!pastePreview.length) return;
+    await act('cart.add', { items: pastePreview.map((r) => ({ ...r, kind, site_id: siteId, team_id: kind === 'personal' ? teamId : me.user.team_id || teamId, inventory_ack: true })) }, `${pastePreview.length}건을 담았습니다`);
+    setPaste(null);
+  };
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>주문 요청</h1>
+          <p>
+            {cur ? `${cur.round.name} 주문에 들어갑니다 · 마감 ${dateKo(cur.round.deadline_at)}. ` : '지금 열린 차수가 없어 ‘다음 차수(미정)’로 들어갑니다. '}
+            품목을 하나씩 담아 두었다가 한 번에 승인 요청을 보냅니다. 공용물품은 사이트별 공용물품 관리자, 개인물품은 팀장이 승인합니다.
+          </p>
+        </div>
+      </div>
+
+      {(fixable.length > 0 || pending.length > 0) && (
+        <section className="card clip">
+          <div className="card-head"><h2>보낸 요청 · 승인 전</h2><span className="small muted">수정 요청 받은 품목은 고쳐서 다시 요청하고, 승인 전에는 취소할 수 있습니다.</span></div>
+          <div className="tbl-wrap">
+            <table className="tbl" style={{ minWidth: 760 }}>
+              <tbody>
+                {[...fixable, ...pending].map((it) => (
+                  <tr key={it.id} className={it.status === 'revision_requested' ? 'hl' : ''}>
+                    <td><StatusChip status={it.status} /></td>
+                    <td><div className="name">{it.product_name}</div><div className="sub"><span className="mono">{it.cat_no}</span> · {it.size} × {it.quantity}</div></td>
+                    <td className="muted">{it.status === 'revision_requested' ? `${name(it.approver_id)} · “${it.decision_reason}”` : `${mmdd(it.requested_at)} 요청`}</td>
+                    <td className="right nowrap">
+                      {it.status === 'revision_requested' && <button className="btn outline sm" onClick={() => loadInto(it, 'fix')}>고쳐서 다시 요청</button>}{' '}
+                      <button className="btn ghost sm" onClick={() => cancelReq(it)}>요청 취소</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      <div className="split">
+        <div className="a">
+          <section className="card pad col" style={{ gap: 14 }}>
+            <div className="row"><span className="step">1</span><h2>구분</h2></div>
+            <div className="choice">
+              <button className="common" aria-pressed={kind === 'common'} onClick={() => setKind('common')} disabled={!!fixId}>공용물품<span className="s">사이트별로 모아 공용물품 관리자가 승인</span></button>
+              <button className="personal" aria-pressed={kind === 'personal'} onClick={() => setKind('personal')} disabled={!!fixId}>개인물품<span className="s">팀별로 모아 팀장이 승인</span></button>
+            </div>
+          </section>
+
+          <section className="card pad col" style={{ gap: 14 }}>
+            <div className="row"><span className="step">2</span><h2>{kind === 'common' ? '수합 사이트' : '팀 · 배송지'}</h2></div>
+            {kind === 'common' ? (
+              <div className="choice">
+                {activeSites.map((s) => (
+                  <button key={s.id} className="common" aria-pressed={siteId === s.id} onClick={() => setSiteId(s.id)}>
+                    {s.name}<span className="s">관리자 {s.manager_user_id ? name(s.manager_user_id) : '지정 필요'}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="choice">
+                {activeTeams.map((t) => (
+                  <button key={t.id} className="personal" aria-pressed={teamId === t.id} onClick={() => setTeamId(t.id)}>
+                    {t.name}<span className="s">팀장 {t.lead_user_id ? name(t.lead_user_id) : '지정 필요'} 승인</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <label className="field" style={{ maxWidth: 520 }}>
+              <span className="lbl">배송지{kind === 'common' && <span className="muted small" style={{ fontWeight: 400 }}> · 사이트를 고르면 자동 입력</span>}</span>
+              {kind === 'common' ? (
+                <div className="input" style={{ display: 'flex', alignItems: 'center', background: '#FAF8F3' }}>{site?.ship_label}</div>
+              ) : (
+                <select className="select" value={siteId} onChange={(e) => setSiteId(e.target.value)}>
+                  {activeSites.map((s) => <option key={s.id} value={s.id}>{s.ship_label || s.name}</option>)}
+                </select>
+              )}
+            </label>
+          </section>
+
+          <section className="card pad col" style={{ gap: 16 }}>
+            <div className="row between">
+              <div className="row"><span className="step">3</span><h2>품목 정보</h2></div>
+              <button className="btn outline sm" onClick={() => setPaste('')}>엑셀에서 붙여넣기</button>
+            </div>
+            {(editId || fixId) && (
+              <div className="warn row between">
+                <span>{fixId ? '수정 요청 받은 품목을 고치는 중입니다' : '담은 품목을 고치는 중입니다'} · {f.product_name}</span>
+                <button className="btn ghost sm" onClick={reset}>고치기 취소</button>
+              </div>
+            )}
+            <div className="form-grid">
+              <div className="field ac" style={{ gridColumn: '1 / -1' }}>
+                <label className="lbl" htmlFor="pn" style={{ fontSize: 14, fontWeight: 600 }}>품목명 <em style={{ color: '#9E1F17', fontStyle: 'normal' }}>*</em></label>
+                <input id="pn" className="input" placeholder="적으면 이전 주문에서 찾아 줍니다" value={f.product_name} autoComplete="off"
+                  onChange={(e) => { set('product_name', e.target.value); setPastPick(null); setAcOpen(true); }} onFocus={() => setAcOpen(true)} onBlur={() => setTimeout(() => setAcOpen(false), 150)} />
+                {acOpen && past.length > 0 && (
+                  <div className="ac-list" role="listbox">
+                    <div className="small muted" style={{ padding: '4px 10px' }}>이전 주문에서 찾음 · 선택하면 Cat# · Brand · 용량과 지난 주문 금액이 채워집니다</div>
+                    {past.map((g, i) => (
+                      <button key={i} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => {
+                        setF((x) => ({ ...x, product_name: g.product_name, cat_no: g.cat_no, brand: g.brand, size: g.size, product_group: g.product_group || x.product_group, storage_temp: g.storage_temp || x.storage_temp, exp_type: g.exp_type || x.exp_type }));
+                        setPastPick(g); setAcOpen(false);
+                      }}>
+                        <b>{g.product_name}</b><span className="mono small">{g.cat_no}</span><span className="small muted">{[g.brand, g.size].filter(Boolean).join(' · ')}</span>
+                        <span className="small" style={{ marginLeft: 'auto' }}>{g.last_price !== null ? `지난 주문 ${won(g.last_price)}` : ''}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <Field label="Cat#"><input className="input mono" placeholder="예: GSP0010" value={f.cat_no} onChange={(e) => set('cat_no', e.target.value)} /></Field>
+              <Field label="Brand"><input className="input" value={f.brand} onChange={(e) => set('brand', e.target.value)} /></Field>
+              <Field label="용량" req><input className="input" placeholder="예: 500 mL" value={f.size} onChange={(e) => set('size', e.target.value)} /></Field>
+              <Field label="수량" req><input className="input num" type="number" min={1} value={f.quantity} onChange={(e) => set('quantity', e.target.value)} /></Field>
+              <Field label="Product group"><Sel value={f.product_group} onChange={(v) => set('product_group', v)} options={opts('product_group').map((o) => o.label)} /></Field>
+              <Field label="실험 분류"><Sel value={f.exp_type} onChange={(v) => set('exp_type', v)} options={opts('exp_type').map((o) => o.label)} /></Field>
+              <Field label="과제 태그 · 선택"><Sel value={f.project_tag} onChange={(v) => set('project_tag', v)} options={opts('project_tag').map((o) => o.label)} empty="없음" /></Field>
+              <Field label="보관 온도 · 선택">
+                <select className="select" value={f.storage_temp} onChange={(e) => set('storage_temp', e.target.value as Temp)}>
+                  {TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}
+                </select>
+              </Field>
+              <div style={{ gridColumn: '1 / -1' }}><Field label="비고"><input className="input" placeholder="링크, 대체품, 급한 이유 등" value={f.note} onChange={(e) => set('note', e.target.value)} /></Field></div>
+            </div>
+            <div className="form-grid">
+              <div className="note col" style={{ gap: 2 }}>
+                <span className="bold" style={{ color: '#141A2E' }}>지난 주문 최신 금액</span>
+                {pastPick?.last_price != null ? <span>{won(pastPick.last_price)} · {dateKo(pastPick.last_at, false)} 주문</span> : <span>이전 주문을 고르면 표시됩니다</span>}
+              </div>
+              <Field label="내가 알아본 견적 · 선택 · 단가">
+                <div className="row" style={{ flexWrap: 'nowrap' }}>
+                  <input className="input num" inputMode="numeric" placeholder="알아본 금액이 있으면 입력" value={f.requester_quote_price} onChange={(e) => set('requester_quote_price', e.target.value.replace(/[^\d]/g, ''))} />
+                  <span>원</span>
+                </div>
+                <span className="small muted">비워 두어도 됩니다. 비우면 승인자나 행정담당자가 채웁니다.</span>
+              </Field>
+            </div>
+            {dupQty > 0 && (
+              <div className="warn col" style={{ gap: 6 }}>
+                <span><b>{siteName(shipSite)} 재고에 같은 Cat#가 {dupQty}개 있습니다</b> · <a href={`#/inventory/${shipSite}`}>재고 보기</a></span>
+                <label className="check"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />확인했고 그래도 요청</label>
+              </div>
+            )}
+            {err && <div className="err" role="alert">{err}</div>}
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="btn ghost" onClick={reset}>입력 지우기</button>
+              <button className="btn primary" onClick={add} disabled={!valid || needAck}>{fixId ? '고쳐서 다시 요청' : editId ? '고친 내용 저장' : <><Icon name="add" />담기</>}</button>
+            </div>
+          </section>
+        </div>
+
+        <div className="b">
+          <section className="card pad col" style={{ gap: 12 }}>
+            <h2>요청 요약</h2>
+            <Row k="담은 품목" v={`${cart.length}건`} />
+            <div className="col" style={{ gap: 4 }}>
+              <span className="small muted">승인자</span>
+              {routes.length ? routes.map(([k, n]) => <span key={k} className="small">{k} · <b>{n}건</b></span>) : <span className="small muted">—</span>}
+            </div>
+            <Row k="주문 차수" v={cur ? `${cur.round.name} · ${dateKo(cur.round.deadline_at, false)} 마감` : '다음 차수(미정)'} />
+            <div className="col" style={{ gap: 2 }}>
+              <Row k="예상 금액" v={<span className="mono" style={{ fontSize: 18, fontWeight: 700 }}>{won(total)}</span>} />
+              {unknown > 0 && <span className="small muted">금액 미정 {unknown}건 포함</span>}
+              <span className="small muted">지난 주문 금액과 내가 적은 견적 기준입니다. 금액이 없어도 요청할 수 있습니다.</span>
+            </div>
+            {unacked.length > 0 && <div className="warn small">재고 중복 미확인 {unacked.length}건 · 품목을 눌러 확인하세요</div>}
+            <button className="btn primary block" disabled={!cart.length || unacked.length > 0} onClick={submit}>{cart.length ? `${cart.length}건 승인 요청` : '담은 품목이 없습니다'}</button>
+            <p className="small muted" style={{ margin: 0 }}>담은 품목은 자동으로 저장되어 나중에 이어서 담을 수 있습니다. 승인 요청을 누르면 담은 품목이 한 번에 나가고, 구분에 따라 각 승인자에게 전달됩니다.</p>
+          </section>
+          <section className="card clip">
+            <div className="card-head"><h2>담은 품목 {cart.length}</h2>{cart.length > 0 && <button className="btn ghost sm" onClick={clearAll}>모두 비우기</button>}</div>
+            {cart.length === 0 && <div className="empty"><b>아직 담은 품목이 없습니다</b>왼쪽에서 품목을 적고 ‘담기’를 누르세요.</div>}
+            {cart.map((c) => {
+              const dup = c.cat_no_norm && (stock[`${c.site_id}|${c.cat_no_norm}`] || 0) > 0 && !c.inventory_ack;
+              return (
+                <div key={c.id} className="row" style={{ padding: '12px 20px', borderTop: '1px solid #ECE8DE', alignItems: 'flex-start', flexWrap: 'nowrap', background: editId === c.id ? '#F3F5FB' : undefined }}>
+                  <div className="grow col" style={{ gap: 2, minWidth: 0 }}>
+                    <span className="bold">{c.product_name}</span>
+                    <span className="small muted">{c.size} × {c.quantity} · {c.ref_price !== null ? won(amountOf(c)) : '금액 미정'} {c.ref_price !== null && <SourceChip source={c.ref_source} />}</span>
+                    <span className="row small" style={{ gap: 6 }}><Kind kind={c.kind} suffix={c.kind === 'common' ? siteName(c.site_id) : teamName(c.team_id)} />{dup && <Tag bg="#FFF1D6" fg="#7A4D00">재고 중복 미확인</Tag>}</span>
+                  </div>
+                  <button className="btn ghost sm" onClick={() => loadInto(c, 'edit')}>고치기</button>
+                  <button className="btn ghost sm" aria-label={`${c.product_name} 빼기`} onClick={() => act('cart.remove', { ids: [c.id] }, '뺐습니다')}><Icon name="x" /></button>
+                </div>
+              );
+            })}
+          </section>
+        </div>
+      </div>
+
+      {paste !== null && (
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setPaste(null)}>
+          <div className="dialog wide" role="dialog" aria-modal="true" aria-labelledby="paste-t">
+            <h2 id="paste-t">엑셀에서 붙여넣기</h2>
+            <p className="small muted" style={{ margin: 0 }}>
+              엑셀에서 줄을 복사해 붙여넣으세요. 열 순서: <b>품목명 · Cat# · Brand · 용량 · 수량 · Product group · 비고</b> (뒤쪽 열은 비워도 됩니다). 지금 고른 구분({kind === 'common' ? `공용 · ${siteName(siteId)}` : `개인 · ${teamName(teamId)}`})으로 담깁니다.
+            </p>
+            <textarea className="textarea" style={{ minHeight: 160 }} autoFocus value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={'DMEM\t11965-092\tGibco\t500 mL\t2'} />
+            {pastePreview.length > 0 && (
+              <div className="lines" style={{ maxHeight: 200, overflow: 'auto' }}>
+                {pastePreview.map((r, i) => <div key={i}>{r.product_name} · <span className="mono">{r.cat_no}</span> · {r.size} × {r.quantity}</div>)}
+              </div>
+            )}
+            <div className="acts">
+              <button className="btn ghost" onClick={() => setPaste(null)}>취소</button>
+              <button className="btn primary" disabled={!pastePreview.length} onClick={doPaste}>{pastePreview.length}건 담기</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+const STATUS_TXT = (it: OrderItem) => (it.status === 'pending' ? '승인 대기' : '수정 요청');
+
+export function parseTsv(text: string) {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.split('\t').map((c) => c.trim()))
+    .filter((c) => c[0] && !/^품목/.test(c[0]))
+    .map((c) => ({ product_name: c[0], cat_no: c[1] || '', brand: c[2] || '', size: c[3] || '-', quantity: Number(String(c[4] || '1').replace(/[^\d.]/g, '')) || 1, product_group: c[5] || '', note: c[6] || '' }));
+}
+
+function Field({ label, req, children }: { label: string; req?: boolean; children: React.ReactNode }) {
+  return (
+    <label className="field">
+      <span className="lbl">{label}{req && <em> *</em>}</span>
+      {children}
+    </label>
+  );
+}
+function Sel({ value, onChange, options, empty = '선택' }: { value: string; onChange: (v: string) => void; options: string[]; empty?: string }) {
+  return (
+    <select className="select" value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{empty}</option>
+      {options.map((o) => <option key={o} value={o}>{o}</option>)}
+      {value && !options.includes(value) && <option value={value}>{value}</option>}
+    </select>
+  );
+}
+function Row({ k, v }: { k: string; v: React.ReactNode }) {
+  return <div className="row between" style={{ flexWrap: 'nowrap' }}><span className="small muted">{k}</span><span className="bold right">{v}</span></div>;
+}

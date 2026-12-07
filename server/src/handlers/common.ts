@@ -62,8 +62,10 @@ export function cleanItemInput(ctx: Ctx, p: any, partial = false): Partial<Order
   }
   if (has('team_id')) {
     const team = ctx.db.get('teams', str(p.team_id) || ctx.user.team_id);
-    if (!team) fail('bad_input', '팀을 고르세요.');
-    out.team_id = team!.id;
+    // 개인물품은 팀장이 승인하므로 팀이 꼭 필요하다. 공용물품은 팀이 없어도 된다.
+    const kind = out.kind ?? p.kind;
+    if (!team && kind !== 'common') fail('bad_input', '팀을 고르세요.');
+    out.team_id = team?.id || '';
   }
   if (has('product_name')) {
     out.product_name = str(p.product_name);

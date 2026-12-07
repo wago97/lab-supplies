@@ -31,7 +31,6 @@ export function cartAdd(ctx: Ctx, p: any) {
       id: newId('itm'), requester_id: ctx.user.id, created_at: at, updated_at: at, status: 'cart',
       requested_quantity: input.quantity, received_qty: 0,
     });
-    if (row.kind === 'common' && !line.team_id) row.team_id = ctx.user.team_id;
     return ctx.db.insert('order_items', row);
   });
   return { items: added };
