@@ -78,6 +78,8 @@ export function installTriggers() {
 }
 
 export function dailyJobs() {
+  // 하루 한 번 캐시를 비워 시트와 다시 맞춘다
+  SheetsDb.clearCache();
   const e = env();
   const system: User = {
     id: 'system', name: '물품 관리', email: '', roles: ['site_admin'], team_id: '', work_site_id: '', enrollment: 'enrolled',

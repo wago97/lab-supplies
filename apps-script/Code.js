@@ -1620,7 +1620,7 @@ ${ctx.appUrl}` });
   }
 
   // server/gas/SheetsDb.ts
-  var CACHE_TTL = 600;
+  var CACHE_TTL = 21600;
   var CHUNK = 9e4;
   var SheetsDb = class {
     constructor() {
@@ -1637,7 +1637,7 @@ ${ctx.appUrl}` });
     st(t) {
       let s2 = this.state.get(t);
       if (!s2) {
-        s2 = { rows: null, header: [], dirty: /* @__PURE__ */ new Set(), appended: [], rewrite: false };
+        s2 = { rows: null, header: [], dirty: /* @__PURE__ */ new Set(), appended: [], rewrite: false, gap: false };
         this.state.set(t, s2);
       }
       return s2;
@@ -1650,35 +1650,26 @@ ${ctx.appUrl}` });
       const got = this.cache.getAll(keys);
       if (keys.some((k) => got[k] === void 0 || got[k] === null)) return null;
       try {
-        return JSON.parse(keys.map((k) => got[k]).join(""));
+        const c = JSON.parse(keys.map((k) => got[k]).join(""));
+        return c && Array.isArray(c.r) && Array.isArray(c.h) ? c : null;
       } catch {
         return null;
       }
     }
-    writeCache(t, rows) {
-      const json2 = JSON.stringify(rows);
-      const v = Date.now().toString(36);
+    writeCache(t, c) {
+      const json2 = JSON.stringify(c);
+      const v = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
       const parts = {};
       let n = 0;
       for (let i = 0; i < json2.length; i += CHUNK) parts[`d:${t}:${v}:${n++}`] = json2.slice(i, i + CHUNK);
       try {
-        this.cache.putAll(parts, CACHE_TTL + 60);
+        this.cache.putAll(parts, CACHE_TTL);
         this.cache.put(`v:${t}`, `${v}:${n}`, CACHE_TTL);
       } catch {
         this.cache.remove(`v:${t}`);
       }
     }
-    load(t) {
-      const s2 = this.st(t);
-      if (s2.rows) return s2;
-      if (!this.inTx) {
-        const cached = this.readCache(t);
-        if (cached) {
-          s2.rows = cached;
-          s2.header = columnsOf(t);
-          return s2;
-        }
-      }
+    readSheet(t) {
       const values = this.sheet(t).getDataRange().getValues();
       const header = (values[0] || []).map((h) => String(h).trim());
       const cols = columnsOf(t);
@@ -1689,11 +1680,20 @@ ${ctx.appUrl}` });
         if (!line.some((v) => v !== "" && v !== null)) continue;
         rows.push(decodeRow(t, idx.map((i) => i < 0 ? "" : line[i])));
       }
-      s2.rewrite = rows.length !== values.length - 1;
-      rows.push(...s2.appended);
-      s2.rows = rows;
-      s2.header = header.length ? header : cols;
-      if (!this.inTx) this.writeCache(t, rows);
+      return { h: header.filter(Boolean).length ? header : cols, r: rows, g: rows.length !== Math.max(0, values.length - 1) };
+    }
+    load(t) {
+      const s2 = this.st(t);
+      if (s2.rows) return s2;
+      let c = this.readCache(t);
+      if (!c) {
+        c = this.readSheet(t);
+        if (this.inTx || !this.cache.get(`v:${t}`)) this.writeCache(t, c);
+      }
+      s2.header = c.h;
+      s2.gap = c.g;
+      if (c.g) s2.rewrite = true;
+      s2.rows = [...c.r, ...s2.appended];
       return s2;
     }
     all(t) {
@@ -1745,11 +1745,12 @@ ${ctx.appUrl}` });
           const last = sh.getLastRow();
           if (last > 1) sh.getRange(2, 1, last - 1, Math.max(width, sh.getLastColumn())).clearContent();
           if (data.length) sh.getRange(2, 1, data.length, width).setNumberFormat("@").setValues(data);
+          s2.gap = false;
         } else {
           if (s2.rows && s2.dirty.size) {
             const appendedIds = new Set(s2.appended.map((a) => a.id));
             s2.rows.forEach((r, i) => {
-              if (s2.dirty.has(r.id) && !appendedIds.has(r.id)) sh.getRange(i + 2, 1, 1, width).setNumberFormat("@").setValues([this.encode(t, s2.header, r)]);
+              if (s2.dirty.has(r.id) && !appendedIds.has(r.id)) sh.getRange(i + 2, 1, 1, width).setValues([this.encode(t, s2.header, r)]);
             });
           }
           if (s2.appended.length) {
@@ -1757,7 +1758,16 @@ ${ctx.appUrl}` });
             sh.getRange(sh.getLastRow() + 1, 1, data.length, width).setNumberFormat("@").setValues(data);
           }
         }
-        this.cache.remove(`v:${t}`);
+        if (s2.rows) {
+          this.writeCache(t, { h: s2.header, r: s2.rows, g: s2.gap });
+        } else {
+          const c = this.readCache(t);
+          if (c) this.writeCache(t, { h: c.h, r: [...c.r, ...s2.appended], g: c.g });
+          else {
+            SpreadsheetApp.flush();
+            this.writeCache(t, this.readSheet(t));
+          }
+        }
       });
       SpreadsheetApp.flush();
     }
@@ -1948,6 +1958,7 @@ ${ctx.appUrl}` });
     ScriptApp.newTrigger("dailyJobs").timeBased().everyDays(1).atHour(9).inTimezone("Asia/Seoul").create();
   }
   function dailyJobs2() {
+    SheetsDb.clearCache();
     const e = env();
     const system = {
       id: "system",

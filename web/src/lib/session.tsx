@@ -66,7 +66,7 @@ export function SessionGate({ login, children }: { login: (onLogin: (token: stri
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-/** 서버 작업 실행 → 모든 목록 새로고침 → 안내 */
+/** 서버 작업 실행 → 안내 → 목록은 뒤에서 새로고침 */
 const ME_ACTIONS = /^(team|site|place|round|option|settings|user|vendor)\./;
 export function useAct() {
   const qc = useQueryClient();
@@ -76,7 +76,9 @@ export function useAct() {
     async <T = any,>(action: string, params: unknown, done?: string | ((r: T) => string)): Promise<T> => {
       try {
         const r = await api<T>(action, params);
-        await qc.invalidateQueries();
+        // 목록 새로고침은 기다리지 않는다: 확인 창은 저장이 끝나면 바로 닫히고, 화면은 뒤에서 갱신된다
+        void qc.invalidateQueries();
+        // 설정(팀 · 사이트 등)은 머리글 · 선택 목록에 바로 보여야 하므로 이것만 기다린다
         if (ME_ACTIONS.test(action)) await session?.refreshMe().catch(() => {});
         const extra = (r as any)?.emailed ? ` · 이메일 ${(r as any).emailed}명` : '';
         if (done) toast((typeof done === 'function' ? done(r) : done) + extra);

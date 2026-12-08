@@ -1,5 +1,7 @@
 // 구글 시트 저장소. 탭 하나 = 테이블 하나, 첫 행 = 머리글. 모든 셀은 일반 텍스트(@)로 저장한다.
-// 읽기: 잠금 밖에서는 CacheService(10분) → 없으면 시트. 쓰기: 잠금 안에서 시트를 새로 읽고, 끝나면 한꺼번에 기록.
+// 읽기: CacheService에 탭별로 보관(6시간) → 없을 때만 시트를 읽는다. 저장 안(잠금 중)에서도 캐시를 쓴다.
+// 저장: 잠금 안에서 바꾼 줄만 시트에 쓰고, 끝나면 새 내용을 캐시에 다시 넣는다(다음 읽기가 시트를 안 건드리게).
+// 시트를 직접 고치면 onEdit가 그 탭의 캐시를 지우므로 다음 읽기에서 시트를 새로 읽는다.
 import { Db, RowTypes, decodeRow, normalizeRow } from '../src/db';
 import { SCHEMA, TableName, TABLES, columnsOf } from '../src/schema';
 import { encodeCell } from '../src/db';
@@ -10,9 +12,14 @@ interface TableState {
   dirty: Set<string>;
   appended: any[];
   rewrite: boolean;
+  /** 시트 중간에 빈 줄이 있어 행 번호를 믿을 수 없음 */
+  gap: boolean;
 }
 
-const CACHE_TTL = 600;
+/** 캐시에 넣는 탭 내용: 머리글 · 행 · 빈 줄 여부 */
+interface Cached { h: string[]; r: any[]; g: boolean }
+
+const CACHE_TTL = 21_600; // 6시간 (CacheService 최대)
 const CHUNK = 90_000;
 
 export class SheetsDb implements Db {
@@ -30,13 +37,13 @@ export class SheetsDb implements Db {
   private st(t: TableName): TableState {
     let s = this.state.get(t);
     if (!s) {
-      s = { rows: null, header: [], dirty: new Set(), appended: [], rewrite: false };
+      s = { rows: null, header: [], dirty: new Set(), appended: [], rewrite: false, gap: false };
       this.state.set(t, s);
     }
     return s;
   }
 
-  private readCache(t: TableName): any[] | null {
+  private readCache(t: TableName): Cached | null {
     const ver = this.cache.get(`v:${t}`);
     if (!ver) return null;
     const [v, n] = ver.split(':');
@@ -44,37 +51,28 @@ export class SheetsDb implements Db {
     const got = this.cache.getAll(keys);
     if (keys.some((k) => got[k] === undefined || got[k] === null)) return null;
     try {
-      return JSON.parse(keys.map((k) => got[k]).join(''));
+      const c = JSON.parse(keys.map((k) => got[k]).join(''));
+      return c && Array.isArray(c.r) && Array.isArray(c.h) ? c : null;
     } catch {
       return null;
     }
   }
 
-  private writeCache(t: TableName, rows: any[]) {
-    const json = JSON.stringify(rows);
-    const v = Date.now().toString(36);
+  private writeCache(t: TableName, c: Cached) {
+    const json = JSON.stringify(c);
+    const v = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     const parts: Record<string, string> = {};
     let n = 0;
     for (let i = 0; i < json.length; i += CHUNK) parts[`d:${t}:${v}:${n++}`] = json.slice(i, i + CHUNK);
     try {
-      this.cache.putAll(parts, CACHE_TTL + 60);
+      this.cache.putAll(parts, CACHE_TTL);
       this.cache.put(`v:${t}`, `${v}:${n}`, CACHE_TTL);
     } catch {
       this.cache.remove(`v:${t}`);
     }
   }
 
-  private load(t: TableName): TableState {
-    const s = this.st(t);
-    if (s.rows) return s;
-    if (!this.inTx) {
-      const cached = this.readCache(t);
-      if (cached) {
-        s.rows = cached;
-        s.header = columnsOf(t);
-        return s;
-      }
-    }
+  private readSheet(t: TableName): Cached {
     const values = this.sheet(t).getDataRange().getValues();
     const header = (values[0] || []).map((h) => String(h).trim());
     const cols = columnsOf(t);
@@ -85,12 +83,24 @@ export class SheetsDb implements Db {
       if (!line.some((v) => v !== '' && v !== null)) continue;
       rows.push(decodeRow(t, idx.map((i) => (i < 0 ? '' : line[i]))));
     }
-    // 빈 줄을 건너뛰었다면 행 번호가 어긋나므로 저장할 때 통째로 다시 쓴다
-    s.rewrite = rows.length !== values.length - 1;
-    rows.push(...s.appended); // 읽기 전에 추가한 행
-    s.rows = rows;
-    s.header = header.length ? header : cols;
-    if (!this.inTx) this.writeCache(t, rows);
+    return { h: header.filter(Boolean).length ? header : cols, r: rows, g: rows.length !== Math.max(0, values.length - 1) };
+  }
+
+  private load(t: TableName): TableState {
+    const s = this.st(t);
+    if (s.rows) return s;
+    let c = this.readCache(t);
+    if (!c) {
+      c = this.readSheet(t);
+      // 잠금 안: 방금 읽은 값이 최신이므로 바로 캐시에 넣는다.
+      // 잠금 밖: 그사이 저장이 끝나 새 캐시가 생겼다면 옛 값으로 덮어쓰지 않는다.
+      if (this.inTx || !this.cache.get(`v:${t}`)) this.writeCache(t, c);
+    }
+    s.header = c.h;
+    s.gap = c.g;
+    // 빈 줄이 끼어 있으면 행 번호가 어긋나므로 저장할 때 통째로 다시 쓴다
+    if (c.g) s.rewrite = true;
+    s.rows = [...c.r, ...s.appended]; // 읽기 전에 추가한 행
     return s;
   }
 
@@ -145,11 +155,13 @@ export class SheetsDb implements Db {
         const last = sh.getLastRow();
         if (last > 1) sh.getRange(2, 1, last - 1, Math.max(width, sh.getLastColumn())).clearContent();
         if (data.length) sh.getRange(2, 1, data.length, width).setNumberFormat('@').setValues(data);
+        s.gap = false;
       } else {
         if (s.rows && s.dirty.size) {
           const appendedIds = new Set(s.appended.map((a) => a.id));
           s.rows.forEach((r, i) => {
-            if (s.dirty.has(r.id) && !appendedIds.has(r.id)) sh.getRange(i + 2, 1, 1, width).setNumberFormat('@').setValues([this.encode(t, s.header, r)]);
+            // 서식(@)은 setup에서 탭 전체에 걸어 두었으므로 고친 줄은 값만 쓴다
+            if (s.dirty.has(r.id) && !appendedIds.has(r.id)) sh.getRange(i + 2, 1, 1, width).setValues([this.encode(t, s.header, r)]);
           });
         }
         if (s.appended.length) {
@@ -157,7 +169,18 @@ export class SheetsDb implements Db {
           sh.getRange(sh.getLastRow() + 1, 1, data.length, width).setNumberFormat('@').setValues(data);
         }
       }
-      this.cache.remove(`v:${t}`);
+      // 캐시를 지우지 않고 새 내용으로 바꿔 둔다
+      if (s.rows) {
+        this.writeCache(t, { h: s.header, r: s.rows, g: s.gap });
+      } else {
+        // 읽지 않고 줄만 추가한 탭(기록 · 알림함): 캐시가 있으면 거기에 이어 붙인다
+        const c = this.readCache(t);
+        if (c) this.writeCache(t, { h: c.h, r: [...c.r, ...s.appended], g: c.g });
+        else {
+          SpreadsheetApp.flush();
+          this.writeCache(t, this.readSheet(t));
+        }
+      }
     });
     SpreadsheetApp.flush();
   }
