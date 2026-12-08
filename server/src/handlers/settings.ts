@@ -78,7 +78,7 @@ export function roundSave(ctx: Ctx, p: any) {
 
 /** '다음 차수에 미리 채우기'가 켜진 업체를 새 차수의 업체 열로 */
 export function prefillColumns(ctx: Ctx, roundId: string) {
-  ctx.db.all('vendor_names').filter((v) => v.prefill_next_round).forEach((v, i) =>
+  ctx.db.all('vendor_names').filter((v) => v.prefill_next_round && v.active !== false).forEach((v, i) =>
     ctx.db.insert('round_vendor_columns', { id: newId('col'), round_id: roundId, column_no: i + 1, vendor_name: v.name }));
 }
 
@@ -86,15 +86,33 @@ export function vendorSave(ctx: Ctx, p: any) {
   requireAdmin(ctx);
   const name = s(p.name, 100);
   if (!name) fail('bad_input', '업체 이름을 입력하세요.');
-  const patch = { name, contact: s(p.contact), prefill_next_round: !!p.prefill_next_round };
-  if (p.id) return { vendor: ctx.db.update('vendor_names', p.id, patch) };
-  if (ctx.db.all('vendor_names').some((v) => v.name === name)) fail('bad_input', '이미 있는 업체 이름입니다.');
-  return { vendor: ctx.db.insert('vendor_names', { id: newId('ven'), ...patch }) };
+  const patch = {
+    name, contact_person: s(p.contact_person, 60), phone: s(p.phone, 40), email: s(p.email, 120),
+    prefill_next_round: !!p.prefill_next_round, active: p.active !== false,
+  };
+  if (ctx.db.all('vendor_names').some((v) => v.name === name && v.id !== p.id && v.active !== false)) fail('bad_input', '이미 있는 업체 이름입니다.');
+  if (p.id) {
+    const cur = ctx.db.get('vendor_names', p.id) || fail('not_found', '업체를 찾을 수 없습니다.');
+    audit(ctx, 'vendor', p.id, 'update', cur.name, name);
+    return { vendor: ctx.db.update('vendor_names', p.id, patch) };
+  }
+  const old = ctx.db.all('vendor_names').find((v) => v.name === name);
+  if (old) return { vendor: ctx.db.update('vendor_names', old.id, patch) };
+  const v = ctx.db.insert('vendor_names', { id: newId('ven'), ...patch });
+  audit(ctx, 'vendor', v.id, 'create', '', name);
+  return { vendor: v };
 }
+/** 제거 = 목록 · 자동완성에서 빠짐 (지난 주문의 업체 이름은 그대로) */
 export function vendorRemove(ctx: Ctx, p: any) {
   requireAdmin(ctx);
-  ctx.db.remove('vendor_names', p.id);
+  const v = ctx.db.get('vendor_names', p.id) || fail('not_found', '업체를 찾을 수 없습니다.');
+  audit(ctx, 'vendor', v.id, 'remove', v.name, '');
+  ctx.db.update('vendor_names', v.id, { active: false, prefill_next_round: false });
   return { removed: 1 };
+}
+export function vendorList(ctx: Ctx) {
+  requireAdmin(ctx);
+  return { vendors: ctx.db.all('vendor_names').filter((v) => v.active !== false).sort((a, b) => a.name.localeCompare(b.name)) };
 }
 
 const OPTION_TYPES: OptionType[] = ['product_group', 'exp_type', 'project_tag'];

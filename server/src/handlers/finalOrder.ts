@@ -4,7 +4,7 @@ import type { OrderItem } from '../types';
 import { fail, kstDate, kstIso, newId, num } from '../util';
 import { assertMove } from '../domain/transitions';
 import { audit } from '../domain/audit';
-import { itemsWithRef, loadItem, loadItems, patchItem, reasonOf, requireAdmin, stockMap } from './common';
+import { itemsWithRef, loadItem, loadItems, nextItemNo, patchItem, reasonOf, requireAdmin, stockMap } from './common';
 import { notifyItems } from './notices';
 
 export function get(ctx: Ctx, p: any) {
@@ -18,7 +18,7 @@ export function get(ctx: Ctx, p: any) {
     items: itemsWithRef(ctx, items),
     quotes: ctx.db.all('quotes').filter((q) => ids.has(q.item_id)),
     columns: ctx.db.all('round_vendor_columns').filter((c) => c.round_id === roundId).sort((a, b) => a.column_no - b.column_no),
-    vendorNames: ctx.db.all('vendor_names'),
+    vendorNames: ctx.db.all('vendor_names').filter((v) => v.active !== false),
     stock: stockMap(ctx),
   };
 }
@@ -38,10 +38,52 @@ export function setColumn(ctx: Ctx, p: any) {
     ? ctx.db.update('round_vendor_columns', cur.id, { vendor_name: name })
     : ctx.db.insert('round_vendor_columns', { id: newId('col'), round_id: roundId, column_no: colNo!, vendor_name: name });
   if (name && !ctx.db.all('vendor_names').some((v) => v.name === name))
-    ctx.db.insert('vendor_names', { id: newId('ven'), name, contact: '', prefill_next_round: false });
+    ctx.db.insert('vendor_names', { id: newId('ven'), name, prefill_next_round: false, active: true });
   // 이 열을 확정한 품목의 업체명도 맞춘다
   for (const it of ctx.db.all('order_items')) if (it.round_id === roundId && it.vendor_col === colNo && it.status !== 'ordered' && it.status !== 'received') patchItem(ctx, it.id, { vendor_name: name });
   return { column: col };
+}
+
+/** 납기 글에서 일수 읽기: "3", "3일", "7 days" → 숫자, 아니면 null */
+export function parseLeadDays(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+  const m = /^\s*(\d{1,3})\s*(일|days?|d)?\s*$/i.exec(String(v ?? ''));
+  return m ? Number(m[1]) : null;
+}
+
+/** 확정 업체 다시 계산: 직접 고르지 않았으면 최저가(동가면 먼저 입력된 업체) */
+function reselect(ctx: Ctx, it: OrderItem): OrderItem {
+  const quotes = ctx.db.all('quotes').filter((q) => q.item_id === it.id && q.unit_price !== null);
+  const cols = ctx.db.all('round_vendor_columns').filter((c) => c.round_id === it.round_id);
+  const lowest = () => quotes.reduce<typeof quotes[number] | null>((best, q) => (!best || q.unit_price! < best.unit_price! ? q : best), null);
+  const picked = it.vendor_col !== null ? quotes.find((q) => q.column_no === it.vendor_col) : undefined;
+  let target = picked;
+  if (!it.vendor_manual) target = lowest() || undefined;
+  else if (it.vendor_col !== null && !picked) target = lowest() || undefined; // 확정해 둔 단가를 지웠으면 남은 최저가로
+  else if (it.vendor_col === null) return it; // 직접 이름 · 단가를 적었거나 확정을 풀어 둔 상태
+  if (!target) {
+    if (it.vendor_col === null && !it.unit_price) return it;
+    return patchItem(ctx, it.id, { vendor_col: null, vendor_name: it.vendor_manual ? it.vendor_name : '', unit_price: it.vendor_manual ? it.unit_price : null, amount: it.vendor_manual ? it.amount : null });
+  }
+  const col = cols.find((c) => c.column_no === target!.column_no);
+  return patchItem(ctx, it.id, {
+    vendor_col: target.column_no, vendor_name: col?.vendor_name || '', unit_price: target.unit_price, amount: target.unit_price! * it.quantity,
+    lead_time: target.note || it.lead_time, vendor_manual: it.vendor_manual && it.vendor_col !== null && !!picked,
+    status: it.status === 'quote_wait' ? 'quoting' : it.status,
+  });
+}
+
+function applyQuote(ctx: Ctx, it: OrderItem, colNo: number, price: number | null, note: string, leadDays: number | null, source: 'manual' | 'excel', file = '') {
+  const cur = ctx.db.all('quotes').find((q) => q.item_id === it.id && q.column_no === colNo);
+  const at = kstIso(ctx.now);
+  if (cur && (cur.unit_price !== price || cur.note !== note))
+    audit(ctx, 'quote', cur.id, source === 'excel' ? 'quote_import' : 'quote_edit', `${cur.unit_price ?? ''} ${cur.note}`.trim(), `${price ?? ''} ${note}`.trim(), `업체 열 ${colNo}`);
+  const fields = { unit_price: price, note, lead_days: leadDays ?? parseLeadDays(note), source, import_file: file, updated_by: ctx.user.id, updated_at: at };
+  const quote = cur ? ctx.db.update('quotes', cur.id, fields) : ctx.db.insert('quotes', { id: newId('quo'), item_id: it.id, column_no: colNo, ...fields });
+  let item = it;
+  if (it.status === 'quote_wait' && price !== null) item = patchItem(ctx, it.id, { status: 'quoting' });
+  item = reselect(ctx, item);
+  return { quote, item };
 }
 
 export function setQuote(ctx: Ctx, p: any) {
@@ -50,18 +92,8 @@ export function setQuote(ctx: Ctx, p: any) {
   editable(it);
   const colNo = num(p.column_no);
   if (colNo === null) fail('bad_input', '업체 열이 없습니다.');
-  const price = num(p.unit_price);
   const note = String(p.note ?? '').trim().slice(0, 300);
-  const cur = ctx.db.all('quotes').find((q) => q.item_id === it.id && q.column_no === colNo);
-  const at = kstIso(ctx.now);
-  const quote = cur
-    ? ctx.db.update('quotes', cur.id, { unit_price: price, note, updated_by: ctx.user.id, updated_at: at })
-    : ctx.db.insert('quotes', { id: newId('quo'), item_id: it.id, column_no: colNo!, unit_price: price, note, updated_by: ctx.user.id, updated_at: at });
-  const patch: Partial<OrderItem> = {};
-  if (it.status === 'quote_wait' && price !== null) patch.status = 'quoting';
-  if (it.vendor_col === colNo) { patch.unit_price = price; patch.amount = price === null ? null : price * it.quantity; }
-  const item = Object.keys(patch).length ? patchItem(ctx, it.id, patch) : it;
-  return { quote, item };
+  return applyQuote(ctx, it, colNo!, num(p.unit_price), note, 'lead_days' in p ? num(p.lead_days) : null, 'manual');
 }
 
 /** 셀을 눌러 업체 확정 (column_no가 null이면 확정 해제) */
@@ -70,7 +102,7 @@ export function select(ctx: Ctx, p: any) {
   const it = loadItem(ctx, p.itemId);
   editable(it);
   if (p.column_no === null || p.column_no === undefined) {
-    return { item: patchItem(ctx, it.id, { vendor_col: null, vendor_name: '', unit_price: null, amount: null }) };
+    return { item: patchItem(ctx, it.id, { vendor_col: null, vendor_name: '', unit_price: null, amount: null, vendor_manual: true }) };
   }
   const colNo = num(p.column_no)!;
   const quote = ctx.db.all('quotes').find((q) => q.item_id === it.id && q.column_no === colNo);
@@ -79,7 +111,8 @@ export function select(ctx: Ctx, p: any) {
   audit(ctx, 'order_item', it.id, 'select_vendor', it.vendor_name, col?.vendor_name || `업체 ${colNo}`);
   return {
     item: patchItem(ctx, it.id, {
-      vendor_col: colNo, vendor_name: col?.vendor_name || '', unit_price: quote!.unit_price, amount: quote!.unit_price! * it.quantity, status: 'quoting',
+      vendor_col: colNo, vendor_name: col?.vendor_name || '', unit_price: quote!.unit_price, amount: quote!.unit_price! * it.quantity,
+      lead_time: quote!.note || it.lead_time, status: 'quoting', vendor_manual: true,
     }),
   };
 }
@@ -89,12 +122,48 @@ export function confirm(ctx: Ctx, p: any) {
   requireAdmin(ctx);
   const it = loadItem(ctx, p.itemId);
   editable(it);
-  const patch: Partial<OrderItem> = {};
+  const patch: Partial<OrderItem> = { vendor_manual: true };
   if ('vendor_name' in p) patch.vendor_name = String(p.vendor_name ?? '').trim().slice(0, 100);
   if ('unit_price' in p) { patch.unit_price = num(p.unit_price); patch.amount = patch.unit_price === null ? null : patch.unit_price * it.quantity; }
   if ('lead_time' in p) patch.lead_time = String(p.lead_time ?? '').trim().slice(0, 60);
   if ('vendor_name' in p && p.vendor_col === undefined) patch.vendor_col = null;
+  if (patch.vendor_name && !ctx.db.all('vendor_names').some((v) => v.name === patch.vendor_name))
+    ctx.db.insert('vendor_names', { id: newId('ven'), name: patch.vendor_name, prefill_next_round: false, active: true });
   return { item: patchItem(ctx, it.id, patch) };
+}
+
+/** 품목 번호가 없는 품목에 번호 붙이기 (예전 데이터 · 차수 이동) */
+export function assignNumbers(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const roundId = String(p?.roundId ?? '');
+  const items = ctx.db.all('order_items').filter((i) => i.round_id === roundId && !i.item_no && ['quote_wait', 'quoting', 'ordered', 'received'].includes(i.status))
+    .sort((a, b) => (a.decided_at || a.requested_at).localeCompare(b.decided_at || b.requested_at));
+  for (const it of items) patchItem(ctx, it.id, { item_no: nextItemNo(ctx, roundId) });
+  return { assigned: items.length };
+}
+
+/** 견적서 엑셀 반영: 품목 번호로 맞춘 줄만 넣는다 (미리보기는 화면에서, 여기서 다시 검사) */
+export function importQuotes(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const roundId = String(p.roundId ?? '');
+  const colNo = num(p.column_no);
+  if (colNo === null || colNo < 1 || colNo > 12) fail('bad_input', '넣을 업체 열을 고르세요.');
+  const vendor = String(p.vendor_name ?? '').trim().slice(0, 100);
+  if (vendor) setColumn(ctx, { roundId, column_no: colNo, vendor_name: vendor });
+  const file = String(p.file ?? '').slice(0, 120);
+  const rows: { item_no: string; unit_price: unknown; note?: unknown; lead_days?: unknown }[] = Array.isArray(p.rows) ? p.rows : [];
+  const byNo = new Map(ctx.db.all('order_items').filter((i) => i.round_id === roundId && i.item_no).map((i) => [i.item_no, i]));
+  let applied = 0, skipped = 0;
+  for (const r of rows) {
+    const it = byNo.get(String(r.item_no).trim());
+    const price = num(r.unit_price);
+    if (!it || price === null || (it.status !== 'quote_wait' && it.status !== 'quoting')) { skipped++; continue; }
+    const note = String(r.note ?? '').trim().slice(0, 300);
+    applyQuote(ctx, ctx.db.get('order_items', it.id)!, colNo!, price, note, r.lead_days !== undefined ? num(r.lead_days) : parseLeadDays(note), 'excel', file);
+    applied++;
+  }
+  audit(ctx, 'round', roundId, 'quote_import', '', `${applied}줄`, `${file} · ${vendor || `업체 ${colNo}`}`);
+  return { applied, skipped };
 }
 
 /** 반송: revise → 승인자 반송함, reject → 끝 */
@@ -126,7 +195,10 @@ export function order(ctx: Ctx, p: any) {
     if (!it.vendor_name || it.unit_price === null) fail('bad_input', `${it.product_name}: 업체와 단가를 먼저 확정하세요.`);
     assertMove(it.status, 'ordered', it.product_name);
     audit(ctx, 'order_item', it.id, 'order', it.status, 'ordered', it.vendor_name);
-    return patchItem(ctx, it.id, { status: 'ordered', ordered_at: orderedAt, amount: it.unit_price! * it.quantity, received_qty: 0 });
+    const q = it.vendor_col !== null ? ctx.db.all('quotes').find((x) => x.item_id === it.id && x.column_no === it.vendor_col) : undefined;
+    const days = q?.lead_days ?? parseLeadDays(it.lead_time);
+    const expected = days !== null ? kstDate(new Date(new Date(`${date}T00:00:00+09:00`).getTime() + days * 86400_000)) : '';
+    return patchItem(ctx, it.id, { status: 'ordered', ordered_at: orderedAt, amount: it.unit_price! * it.quantity, received_qty: 0, expected_on: expected });
   });
   const sent = notifyItems(ctx, 'ordered', done, !!p.email);
   return { items: done, ...sent };

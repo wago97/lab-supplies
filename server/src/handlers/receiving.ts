@@ -19,35 +19,58 @@ function check(ctx: Ctx, it: OrderItem) {
   if (!canReceive(ctx.scope, it)) fail('forbidden', `${it.product_name}: 입고 처리 범위가 아닙니다.`);
 }
 
-function receiveQty(ctx: Ctx, it: OrderItem, qty: number): OrderItem {
+/**
+ * 받은 수량만큼 재고에 더한다.
+ * - 남은 수량 이상: 입고 완료 (많이 받았으면 받은 수량대로)
+ * - 남은 수량보다 적음: mode 'wait' = 부분 입고로 계속 대기, 'close' = 이 수량으로 입고 완료(나머지는 오지 않음)
+ */
+function receiveQty(ctx: Ctx, it: OrderItem, qty: number, mode: 'wait' | 'close' = 'wait'): OrderItem {
   if (it.status !== 'ordered') fail('bad_state', `${it.product_name}: 주문 완료 품목만 수령할 수 있습니다.`);
+  if (!(qty > 0) || qty > 100000) fail('bad_input', `${it.product_name}: 수령 수량은 1 이상이어야 합니다.`);
   const remain = it.quantity - (it.received_qty || 0);
-  if (!(qty > 0) || qty > remain) fail('bad_input', `${it.product_name}: 수령 수량은 1–${remain} 사이여야 합니다.`);
   const inv = addReceivedToStock(ctx, it, qty);
   const total = (it.received_qty || 0) + qty;
-  const full = total >= it.quantity;
-  audit(ctx, 'order_item', it.id, full ? 'receive' : 'receive_partial', it.status, full ? 'received' : 'ordered', `${total}/${it.quantity}`);
+  const full = qty >= remain || mode === 'close';
+  const closed = qty < remain && mode === 'close';
+  audit(ctx, 'order_item', it.id, full ? 'receive' : 'receive_partial', it.status, full ? 'received' : 'ordered',
+    `${total}/${it.quantity}${closed ? ' · 이 수량으로 입고 완료' : ''}${qty > remain ? ` · ${qty - remain}개 더 받음` : ''}`);
   return patchItem(ctx, it.id, {
     received_qty: total, status: full ? 'received' : 'ordered', received_at: kstIso(ctx.now), receiver_id: ctx.user.id,
-    inventory_item_id: inv.id, issue_flag: full ? '' : it.issue_flag,
+    inventory_item_id: inv.id, issue_flag: full ? (closed ? 'qty_mismatch' : '') : it.issue_flag, receive_closed: closed,
   });
 }
 
-export function full(ctx: Ctx, p: any) {
-  const done = loadItems(ctx, p.ids).map((it) => {
+/** 줄마다 받은 수량대로 수령 (선택 수령 포함) */
+export function lines(ctx: Ctx, p: any) {
+  const ls: { id: string; qty?: unknown; mode?: string }[] = Array.isArray(p?.lines) ? p.lines : [];
+  if (!ls.length) fail('bad_input', '수령할 품목을 고르세요.');
+  const done = ls.map((l) => {
+    const it = loadItem(ctx, l.id);
     check(ctx, it);
-    return receiveQty(ctx, it, it.quantity - (it.received_qty || 0));
+    const remain = it.quantity - (it.received_qty || 0);
+    const q = l.qty === undefined || l.qty === '' ? remain : num(l.qty) ?? 0;
+    return receiveQty(ctx, it, q, l.mode === 'close' ? 'close' : 'wait');
   });
   const sent = notifyItems(ctx, 'received', done.filter((i) => i.status === 'received'), !!p.email);
   return { items: done, ...sent };
 }
 
+export function full(ctx: Ctx, p: any) {
+  return lines(ctx, { lines: (Array.isArray(p.ids) ? p.ids : []).map((id: string) => ({ id })), email: p.email });
+}
+
 export function partial(ctx: Ctx, p: any) {
+  return lines(ctx, { lines: [{ id: p.id, qty: p.qty, mode: p.mode || 'wait' }], email: p.email });
+}
+
+/** 예상 입고일 고치기 (행정담당자 · 사이트 관리자) */
+export function setExpected(ctx: Ctx, p: any) {
+  if (!isAdminish(ctx.scope)) fail('forbidden', '행정담당자 또는 사이트 관리자만 예상 입고일을 고칠 수 있습니다.');
   const it = loadItem(ctx, p.id);
-  check(ctx, it);
-  const r = receiveQty(ctx, it, num(p.qty) ?? 0);
-  const sent = notifyItems(ctx, 'received', r.status === 'received' ? [r] : [], !!p.email);
-  return { item: r, ...sent };
+  const d = String(p.date || '');
+  if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) fail('bad_input', '날짜를 YYYY-MM-DD로 입력하세요.');
+  audit(ctx, 'order_item', it.id, 'expected_on', it.expected_on, d);
+  return { item: patchItem(ctx, it.id, { expected_on: d }) };
 }
 
 export function undo(ctx: Ctx, p: any) {
@@ -57,7 +80,7 @@ export function undo(ctx: Ctx, p: any) {
   const inv = it.inventory_item_id ? ctx.db.get('inventory_items', it.inventory_item_id) : undefined;
   if (inv) setStockQty(ctx, inv, inv.quantity - it.received_qty);
   audit(ctx, 'order_item', it.id, 'receive_undo', it.status, 'ordered', String(it.received_qty));
-  return { item: patchItem(ctx, it.id, { status: 'ordered', received_qty: 0, received_at: '', receiver_id: '' }) };
+  return { item: patchItem(ctx, it.id, { status: 'ordered', received_qty: 0, received_at: '', receiver_id: '', receive_closed: false }) };
 }
 
 const FLAGS: IssueFlag[] = ['backorder', 'discontinued', 'qty_mismatch', 'order_canceled', ''];

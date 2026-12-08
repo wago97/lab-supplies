@@ -84,3 +84,20 @@ export function cleanItemInput(ctx: Ctx, p: any, partial = false): Partial<Order
   if (has('inventory_ack')) out.inventory_ack = !!p.inventory_ack;
   return out;
 }
+
+/** 품목 번호: 차수 안에서 유일 (예 2610-2-01 = 26년 10월 2차의 1번) */
+export function nextItemNo(ctx: Ctx, roundId: string): string {
+  const round = roundId ? ctx.db.get('order_rounds', roundId) : undefined;
+  let prefix = 'N';
+  if (round) {
+    const n = /(\d+)\s*차/.exec(round.name)?.[1] || '1';
+    prefix = `${round.deadline_at.slice(2, 4)}${round.deadline_at.slice(5, 7)}-${n}`;
+  }
+  let max = 0;
+  for (const it of ctx.db.all('order_items')) {
+    if (it.round_id !== roundId || !it.item_no) continue;
+    const m = /-(\d+)$/.exec(it.item_no);
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return `${prefix}-${String(max + 1).padStart(2, '0')}`;
+}

@@ -31,3 +31,12 @@ export function canReceive(scope: Scope, it: OrderItem): boolean {
   if (scope.managerSiteIds.includes(it.site_id) || scope.headSiteIds.includes(it.site_id)) return true;
   return it.kind === 'personal' && scope.leadTeamIds.includes(it.team_id);
 }
+
+/** 이 품목을 대리 권한으로 처리하는 경우 원래 승인자 id (직접 권한이면 '') */
+export function actedFor(scope: Scope, it: OrderItem): string {
+  const role = approvalRole(scope, it);
+  if (role === 'team_lead') return scope.via[`lead:${it.team_id}`] || '';
+  if (role === 'common_manager') return scope.via[`mgr:${it.site_id}`] || '';
+  if (role === 'site_head') return scope.via[`head:${it.site_id}`] || '';
+  return '';
+}

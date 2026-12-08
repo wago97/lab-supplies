@@ -8,13 +8,17 @@ export interface RowTypes {
   inventory_items: T.InventoryItem; inventory_usages: T.InventoryUsage; comments: T.Comment; audit_logs: T.AuditLog;
   options: T.OptionRow; settings: T.SettingRow; notifications: T.NotificationRow; inbox: T.InboxRow;
   email_log: { id: string; count: number };
+  approval_delegates: T.ApprovalDelegate; quick_reasons: T.QuickReason; stock_audits: T.StockAudit; stock_audit_lines: T.StockAuditLine;
+  storage_tanks: T.StorageTank; storage_requests: T.StorageRequest; cell_lots: T.CellLot; cell_vials: T.CellVial; cell_logs: T.CellLog;
+  ecoli_stocks: T.EcoliStock; ecoli_logs: T.EcoliLog;
 }
 
 export interface Db {
   /** 탭 전체 행. 돌려준 객체를 직접 고치지 말고 update를 쓴다. */
   all<K extends TableName>(t: K): RowTypes[K][];
   get<K extends TableName>(t: K, id: string): RowTypes[K] | undefined;
-  insert<K extends TableName>(t: K, row: RowTypes[K]): RowTypes[K];
+  /** 빠진 열은 빈 값으로 채운다 */
+  insert<K extends TableName>(t: K, row: Partial<RowTypes[K]> & { id: string }): RowTypes[K];
   update<K extends TableName>(t: K, id: string, patch: Partial<RowTypes[K]>): RowTypes[K];
   remove<K extends TableName>(t: K, id: string): void;
   /** 쓰기 묶음: 잠금 → 최신 데이터 → fn → 저장 */
@@ -72,7 +76,7 @@ export class MemoryDb implements Db {
   }
   all<K extends TableName>(t: K): RowTypes[K][] { return this.data[t]; }
   get<K extends TableName>(t: K, id: string) { return this.data[t].find((r) => r.id === id); }
-  insert<K extends TableName>(t: K, row: RowTypes[K]) {
+  insert<K extends TableName>(t: K, row: Partial<RowTypes[K]> & { id: string }) {
     const r = normalizeRow(t, row);
     this.data[t].push(r);
     return r;

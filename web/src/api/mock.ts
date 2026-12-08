@@ -45,7 +45,7 @@ function demoData(db: MemoryDb) {
   db.insert('order_rounds', { id: 'rnd_prev', name: `${m(day(-10))}월 1차`, deadline_at: kstDate(day(-10)), status: 'closed' });
   db.insert('order_rounds', { id: 'rnd_cur', name: `${m(day(13))}월 2차`, deadline_at: kstDate(day(13)), status: 'open' });
   db.insert('order_rounds', { id: 'rnd_next', name: `${m(day(27))}월 1차`, deadline_at: kstDate(day(27)), status: 'open' });
-  ['셀라티스', '드림셀', '아름사이언스'].forEach((name, i) => db.insert('vendor_names', { id: `ven_${i}`, name, contact: '', prefill_next_round: i < 2 }));
+  ['셀라티스', '드림셀', '아름사이언스'].forEach((name, i) => db.insert('vendor_names', { id: `ven_${i}`, name, contact_person: '', phone: '', email: '', prefill_next_round: i < 2, active: true }));
   db.insert('round_vendor_columns', { id: 'col_1', round_id: 'rnd_cur', column_no: 1, vendor_name: '셀라티스' });
   db.insert('round_vendor_columns', { id: 'col_2', round_id: 'rnd_cur', column_no: 2, vendor_name: '드림셀' });
 

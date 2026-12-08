@@ -49,8 +49,9 @@ describe('주문 흐름', () => {
     off('final.setColumn', { roundId: 'r1', column_no: 1, vendor_name: '코아' });
     off('final.setQuote', { itemId: it1.id, column_no: 1, unit_price: 50000 });
     expect(db.get('order_items', it1.id)!.status).toBe('quoting');
-    expect(() => off('final.order', { ids: [it1.id] })).toThrow(/확정/);
-    off('final.select', { itemId: it1.id, column_no: 1 });
+    // 단가를 넣으면 최저가가 기본 확정 업체가 된다
+    expect(db.get('order_items', it1.id)!.vendor_col).toBe(1);
+    expect(db.get('order_items', it1.id)!.item_no).toMatch(/^2610-2-01$/);
     off('final.order', { ids: [it1.id], ordered_at: '2026-10-21' });
     const ordered = db.get('order_items', it1.id)!;
     expect(ordered.status).toBe('ordered');

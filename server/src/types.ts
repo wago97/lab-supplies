@@ -36,16 +36,22 @@ export interface OrderItem {
   inventory_ack: boolean; vendor_name: string; vendor_col: number | null; unit_price: number | null; amount: number | null;
   lead_time: string; ordered_at: string; received_qty: number; received_at: string; receiver_id: string;
   inventory_item_id: string; issue_flag: IssueFlag; updated_at: string;
+  item_no: string; receive_closed: boolean; expected_on: string; acted_for: string; vendor_manual: boolean;
 }
 
-export interface Quote { id: string; item_id: string; column_no: number; unit_price: number | null; note: string; updated_by: string; updated_at: string }
+export interface Quote {
+  id: string; item_id: string; column_no: number; unit_price: number | null; note: string; lead_days: number | null;
+  source: 'manual' | 'excel' | ''; import_file: string; updated_by: string; updated_at: string;
+}
 export interface RoundVendorColumn { id: string; round_id: string; column_no: number; vendor_name: string }
-export interface VendorName { id: string; name: string; contact: string; prefill_next_round: boolean }
+export interface VendorName {
+  id: string; name: string; contact_person: string; phone: string; email: string; prefill_next_round: boolean; active: boolean;
+}
 
 export interface InventoryItem {
   id: string; site_id: string; category: string; product_name: string; brand: string; cat_no: string; cat_no_norm: string;
   size: string; storage_temp: Temp; quantity: number; storage_place_id: string; location2: string; location3: string;
-  exp_category: string; last_received_at: string; source_item_id: string; zero_since: string;
+  exp_category: string; last_received_at: string; source_item_id: string; zero_since: string; min_qty: number | null;
 }
 export interface InventoryUsage { id: string; inventory_item_id: string; user_id: string; quantity: number; used_at: string; undone_at: string }
 export interface Comment { id: string; item_id: string; user_id: string; body: string; created_at: string }
@@ -61,7 +67,78 @@ export interface InboxRow { id: string; user_id: string; kind: string; title: st
 
 // 이메일을 보낼 수 있는 이벤트 (설정의 '이메일 기본값')
 export type EmailEvent =
-  | 'submit' | 'approve' | 'revise' | 'reject' | 'admin_return' | 'head_change' | 'ordered' | 'received';
+  | 'submit' | 'approve' | 'revise' | 'reject' | 'admin_return' | 'head_change' | 'ordered' | 'received' | 'storage' | 'delegate';
+
+export interface ApprovalDelegate {
+  id: string; approver_id: string; delegate_id: string; starts_on: string; ends_on: string; note: string;
+  created_by: string; created_at: string; revoked_at: string;
+}
+export type ReasonScope = 'order_approval' | 'final_order' | 'storage';
+export interface QuickReason { id: string; scope: ReasonScope; label: string; sort_order: number; active: boolean }
+export interface StockAudit { id: string; site_id: string; user_id: string; at: string; checked_count: number; changed_count: number }
+export interface StockAuditLine { id: string; audit_id: string; inventory_item_id: string; qty_before: number; qty_after: number }
+
+// ── 보관 관리 ──
+export type Building = '20' | '81' | '시흥';
+export interface StorageTank {
+  id: string; building: Building; name: string; layout: 'box' | 'cane'; racks: number[]; units_per_rack: number; positions: number;
+  box_overrides: { rack: number; box: number; positions: number }[]; active: boolean; sort_order: number;
+}
+/** 한 Box(또는 Cane)에서 고른 자리들 */
+export interface PlacePick { tank_id: string; rack: number; box: number; positions: number[] }
+export type StorageStatus = 'pending' | 'approved' | 'rejected' | 'canceled';
+export interface CellPayload {
+  date: string; name: string; passage: string; selection_marker: string; host: string; insert_gene: string; donor: string;
+  note: string; stable: boolean; maker: string; source: string; building: Building;
+}
+export interface EcoliPayload {
+  date: string; name: string; host: string; insert_gene: string; donor: string; selection_marker: string;
+  site_id: string; place_detail: string; maker: string; note: string;
+}
+export interface StorageRequest {
+  id: string; target: 'cell' | 'ecoli'; action: 'put_in' | 'take_out'; status: StorageStatus; requester_id: string; requested_at: string;
+  payload: (CellPayload | EcoliPayload | { note?: string }) | null; lot_id: string; stock_id: string; places: PlacePick[] | null;
+  vial_ids: string[] | null; quantity: number | null; decided_by: string; decided_at: string; reject_reason: string; canceled_at: string;
+}
+export interface CellLot {
+  id: string; put_in_date: string; name: string; passage: string; selection_marker: string; host: string; insert_gene: string;
+  donor: string; stable: boolean; source: string; maker: string; building: Building; note: string; created_by: string; migrated: boolean;
+}
+export interface CellVial { id: string; lot_id: string; tank_id: string; rack: number; box: number; position: number; put_log_id: string; take_log_id: string }
+export interface CellLog {
+  id: string; request_id: string; created_at: string; user_id: string; approved_by: string; approved_at: string; action: 'put_in' | 'take_out';
+  lot_id: string; name: string; passage: string; selection_marker: string; host: string; insert_gene: string; donor: string; note: string;
+  places: PlacePick[] | null; count: number;
+}
+export interface EcoliStock {
+  id: string; date: string; name: string; host: string; insert_gene: string; donor: string; selection_marker: string; site_id: string;
+  place_detail: string; quantity: number; maker: string; maker_user_id: string; migrated_kind: string; note: string; created_by: string;
+}
+export interface EcoliLog {
+  id: string; stock_id: string; request_id: string; action: 'put_in' | 'take_out' | 'migrated'; created_at: string; user_id: string;
+  approved_by: string; approved_at: string; name: string; host: string; insert_gene: string; donor: string; selection_marker: string;
+  site_id: string; place_detail: string; quantity: number; note: string;
+}
+export interface StorageSettings {
+  facility_no: Record<Building, string>;
+  upcoming: Record<string, string>;
+  facility_grade: string;
+  manager: string;
+  cell_host_options: string[];
+  cell_marker_options: string[];
+  ecoli_host_options: string[];
+  ecoli_marker_options: string[];
+}
+export const DEFAULT_STORAGE_SETTINGS: StorageSettings = {
+  facility_no: { '20': 'LML 22-75', '81': 'LML 18-40', 시흥: '' },
+  upcoming: { 시흥: '2027년 2월경' },
+  facility_grade: '2등급',
+  manager: '신영기',
+  cell_host_options: ['Homo sapiens', 'Mus musculus', 'Cricetulus griseus', '기타'],
+  cell_marker_options: ['없음', 'Puromycin', 'G418', 'Blasticidin', 'Hygromycin B', 'Zeocin', '기타'],
+  ecoli_host_options: ['Escherichia coli DH5α', 'Escherichia coli TG1', 'Escherichia coli BL21(DE3)', 'Escherichia coli Stbl3', '기타'],
+  ecoli_marker_options: ['Ampicillin', 'Kanamycin', 'Spectinomycin', 'Chloramphenicol', '없음', '기타'],
+};
 
 export interface AppSettings {
   freq_window_months: number;
@@ -78,9 +155,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   auto_next_round: true,
   deadline_reminder_email: false,
   deadline_pending_reminder: false,
+  // 이메일은 고를 때만 (확인 창의 체크박스는 매번 꺼진 상태로 시작)
   email_defaults: {
-    submit: true, approve: false, revise: true, reject: true, admin_return: true,
-    head_change: true, ordered: false, received: true,
+    submit: false, approve: false, revise: false, reject: false, admin_return: false,
+    head_change: false, ordered: false, received: false, storage: false, delegate: false,
   },
 };
 
@@ -91,6 +169,8 @@ export interface Scope {
   leadTeamIds: string[];
   managerSiteIds: string[];
   headSiteIds: string[];
+  /** 대리로 받은 범위: 'lead:팀' · 'mgr:사이트' · 'head:사이트' → 원래 승인자 */
+  via: Record<string, string>;
 }
 
 export interface MeResponse {
@@ -104,4 +184,6 @@ export interface MeResponse {
   options: OptionRow[];
   directory: { id: string; name: string; team_id: string; work_site_id: string; email?: string }[];
   emailQuota: number;
+  quickReasons: QuickReason[];
+  delegations: ApprovalDelegate[];
 }

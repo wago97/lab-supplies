@@ -2,10 +2,10 @@
 import type { Ctx } from '../ctx';
 import type { OrderItem } from '../types';
 import { fail, kstIso, num } from '../util';
-import { approvalRole, headCanEdit } from '../domain/routing';
+import { actedFor, approvalRole, headCanEdit } from '../domain/routing';
 import { assertMove } from '../domain/transitions';
 import { audit } from '../domain/audit';
-import { itemsWithRef, loadItem, loadItems, patchItem, reasonOf, stockMap } from './common';
+import { itemsWithRef, loadItem, loadItems, nextItemNo, patchItem, reasonOf, stockMap } from './common';
 import { notifyItems } from './notices';
 
 /** 행정이 승인자에게 반송한 품목 */
@@ -38,7 +38,8 @@ export function approve(ctx: Ctx, p: any) {
     assertMove(it.status, 'quote_wait', it.product_name);
     const patch: Partial<OrderItem> = {
       status: 'quote_wait', approver_id: ctx.user.id, approver_role: role, decided_at: at, decision_reason: '',
-      revision_from: '', revision_to: '', admin_return_mode: '',
+      revision_from: '', revision_to: '', admin_return_mode: '', acted_for: actedFor(ctx.scope, it),
+      item_no: it.item_no || nextItemNo(ctx, it.round_id),
     };
     const q = num(l.quantity);
     if (q !== null) {
@@ -65,7 +66,7 @@ export function revise(ctx: Ctx, p: any) {
     audit(ctx, 'order_item', it.id, isBounced(it) ? 'forward' : 'revise', it.status, 'revision_requested', reason);
     return patchItem(ctx, it.id, {
       status: 'revision_requested', revision_from: 'approver', revision_to: 'requester', decision_reason: reason,
-      approver_id: ctx.user.id, approver_role: role, decided_at: at,
+      approver_id: ctx.user.id, approver_role: role, decided_at: at, acted_for: actedFor(ctx.scope, it),
     });
   });
   const sent = notifyItems(ctx, 'revise', done, !!p.email, reason);
@@ -81,6 +82,7 @@ export function reject(ctx: Ctx, p: any) {
     audit(ctx, 'order_item', it.id, 'reject', it.status, 'rejected', reason);
     return patchItem(ctx, it.id, {
       status: 'rejected', decision_reason: reason, approver_id: ctx.user.id, approver_role: role, decided_at: at, revision_from: '', revision_to: '',
+      acted_for: actedFor(ctx.scope, it),
     });
   });
   const sent = notifyItems(ctx, 'reject', done, !!p.email, reason);

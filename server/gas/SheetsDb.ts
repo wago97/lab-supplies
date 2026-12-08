@@ -111,7 +111,7 @@ export class SheetsDb implements Db {
   get<K extends TableName>(t: K, id: string): RowTypes[K] | undefined {
     return this.all(t).find((r: any) => r.id === id);
   }
-  insert<K extends TableName>(t: K, row: RowTypes[K]): RowTypes[K] {
+  insert<K extends TableName>(t: K, row: Partial<RowTypes[K]> & { id: string }): RowTypes[K] {
     if (!this.inTx) throw new Error('쓰기는 transact 안에서만 할 수 있습니다.');
     const s = this.st(t);
     const r = normalizeRow(t, row);

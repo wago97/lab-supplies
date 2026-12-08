@@ -14,6 +14,8 @@ import * as receiving from './handlers/receiving';
 import * as inventory from './handlers/inventory';
 import * as notify from './handlers/notify';
 import * as settings from './handlers/settings';
+import * as extras from './handlers/extras';
+import * as storage from './handlers/storage';
 
 export interface SessionStore {
   get(token: string): string | null;
@@ -64,8 +66,13 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   'final.confirm': W(finalOrder.confirm),
   'final.return': W(finalOrder.returnItems),
   'final.order': W(finalOrder.order),
+  'final.assignNumbers': W(finalOrder.assignNumbers),
+  'final.importQuotes': W(finalOrder.importQuotes),
+  roundSummary: R(extras.roundSummary),
   receivingList: R(receiving.list),
   'receive.full': W(receiving.full),
+  'receive.lines': W(receiving.lines),
+  'receive.setExpected': W(receiving.setExpected),
   'receive.partial': W(receiving.partial),
   'receive.undo': W(receiving.undo),
   'receive.issue': W(receiving.issue),
@@ -75,6 +82,25 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   'inventory.undoUse': W(inventory.undoUse),
   'inventory.adjust': W(inventory.adjust),
   'inventory.create': W(inventory.create),
+  'inventory.setMin': W(inventory.setMin),
+  'inventory.audit': W(inventory.stockAudit),
+  todo: R(extras.todo),
+  search: R(extras.search),
+  delegates: R(extras.delegateList),
+  'delegate.save': W(extras.delegateSave),
+  'delegate.revoke': W(extras.delegateRevoke),
+  'reason.save': W(extras.reasonSave),
+  'reason.remove': W(extras.reasonRemove),
+  'export.log': W(extras.logExport),
+  vendors: R(settings.vendorList),
+  storageData: R(storage.data),
+  storageApprovals: R(storage.approvalsList),
+  'storage.request': W(storage.request),
+  'storage.cancel': W(storage.cancel),
+  'storage.approve': W(storage.approve),
+  'storage.reject': W(storage.reject),
+  'storage.settings': W(storage.saveSettings),
+  'tank.save': W(storage.tankSave),
   emailPreview: R(notify.preview),
   'notify.send': W(notify.send),
   notifyHistory: R(notify.history),
@@ -114,11 +140,13 @@ export function bootstrap(ctx: Ctx): MeResponse {
       id: u.id, name: u.name, team_id: u.team_id, work_site_id: u.work_site_id, ...(admin ? { email: u.email } : {}),
     })),
     emailQuota: emailQuota(ctx),
+    quickReasons: ctx.db.all('quick_reasons').filter((r) => r.active).sort((a, b) => a.sort_order - b.sort_order),
+    delegations: ctx.db.all('approval_delegates').filter((d) => !d.revoked_at && (admin || d.approver_id === ctx.user.id || d.delegate_id === ctx.user.id)),
   };
 }
 
 function makeCtx(env: Env, user: User): Ctx {
-  return { db: env.db, mailer: env.mailer, now: env.now(), user, scope: computeScope(env.db, user), appUrl: env.appUrl };
+  return { db: env.db, mailer: env.mailer, now: env.now(), user, scope: computeScope(env.db, user, env.now()), appUrl: env.appUrl };
 }
 
 function findActiveUser(env: Env, by: { id?: string; email?: string }): User | undefined {

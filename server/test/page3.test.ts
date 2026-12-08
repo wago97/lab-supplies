@@ -1,0 +1,168 @@
+import { describe, it, expect } from 'vitest';
+import { makeEnv, ITEM } from './helpers';
+import { recommendCandidates, occupancy, checkPutPlaces } from '../src/domain/storage';
+
+function toQuoting(env: ReturnType<typeof makeEnv>) {
+  const { as } = env;
+  const m = as('u_member');
+  const a = m('cart.add', ITEM).items[0];
+  m('order.submit', {});
+  as('u_lead')('approval.approve', { lines: [{ id: a.id }] });
+  return a.id as string;
+}
+
+describe('최종 주문장 견적', () => {
+  it('최저가가 기본 확정, 직접 고르면 유지, 확정 단가를 지우면 남은 최저가로', () => {
+    const env = makeEnv();
+    const id = toQuoting(env);
+    const off = env.as('u_officer');
+    off('final.setColumn', { roundId: 'r1', column_no: 1, vendor_name: 'A' });
+    off('final.setColumn', { roundId: 'r1', column_no: 2, vendor_name: 'B' });
+    off('final.setQuote', { itemId: id, column_no: 1, unit_price: 100, note: '3일' });
+    off('final.setQuote', { itemId: id, column_no: 2, unit_price: 90 });
+    expect(env.db.get('order_items', id)!.vendor_name).toBe('B');
+    off('final.select', { itemId: id, column_no: 1 });
+    off('final.setQuote', { itemId: id, column_no: 2, unit_price: 80 });
+    expect(env.db.get('order_items', id)!.vendor_name).toBe('A');
+    off('final.setQuote', { itemId: id, column_no: 1, unit_price: '' });
+    expect(env.db.get('order_items', id)!.vendor_name).toBe('B');
+    expect(env.db.all('audit_logs').some((l) => l.action === 'quote_edit')).toBe(true);
+  });
+  it('견적서 엑셀 반영은 품목 번호로 맞추고 예상 입고일은 주문일 + 납기', () => {
+    const env = makeEnv();
+    const id = toQuoting(env);
+    const off = env.as('u_officer');
+    const no = env.db.get('order_items', id)!.item_no;
+    const r = off('final.importQuotes', { roundId: 'r1', column_no: 1, vendor_name: '드림셀', file: 'q.xlsx', rows: [{ item_no: no, unit_price: 5000, note: '5' }, { item_no: 'x-99', unit_price: 1 }] });
+    expect(r).toEqual({ applied: 1, skipped: 1 });
+    const q = env.db.all('quotes').find((x) => x.item_id === id)!;
+    expect([q.source, q.lead_days]).toEqual(['excel', 5]);
+    off('final.order', { ids: [id], ordered_at: '2026-10-21' });
+    expect(env.db.get('order_items', id)!.expected_on).toBe('2026-10-26');
+  });
+});
+
+describe('입고 수령 수량', () => {
+  const ordered = (env: ReturnType<typeof makeEnv>) => {
+    const id = toQuoting(env);
+    const off = env.as('u_officer');
+    off('final.confirm', { itemId: id, vendor_name: '코아', unit_price: 1000 });
+    off('final.order', { ids: [id] });
+    return id;
+  };
+  it('덜 받고 계속 대기 → 부분 입고, 이 수량으로 완료 → 입고 완료', () => {
+    const env = makeEnv();
+    const id = ordered(env);
+    const lead = env.as('u_lead');
+    lead('receive.lines', { lines: [{ id, qty: 1, mode: 'wait' }] });
+    expect(env.db.get('order_items', id)!.status).toBe('ordered');
+    const env2 = makeEnv();
+    const id2 = ordered(env2);
+    env2.as('u_lead')('receive.lines', { lines: [{ id: id2, qty: 1, mode: 'close' }] });
+    const it2 = env2.db.get('order_items', id2)!;
+    expect([it2.status, it2.receive_closed, it2.received_qty]).toEqual(['received', true, 1]);
+    expect(env2.db.all('inventory_items')[0].quantity).toBe(1);
+  });
+  it('많이 받으면 받은 수량대로', () => {
+    const env = makeEnv();
+    const id = ordered(env);
+    env.as('u_lead')('receive.lines', { lines: [{ id, qty: 5 }] });
+    expect(env.db.all('inventory_items')[0].quantity).toBe(5);
+    expect(env.db.get('order_items', id)!.status).toBe('received');
+  });
+});
+
+describe('승인 대리', () => {
+  it('기간 안에는 대리인이 승인하고 기록에 원래 승인자가 남는다', () => {
+    const env = makeEnv();
+    const lead = env.as('u_lead');
+    lead('delegate.save', { delegate_id: 'u_head', starts_on: '2026-10-01', ends_on: '2026-10-10' });
+    const m = env.as('u_member');
+    const a = m('cart.add', ITEM).items[0];
+    m('order.submit', {});
+    env.as('u_head')('approval.approve', { lines: [{ id: a.id }] });
+    expect(env.db.get('order_items', a.id)!.acted_for).toBe('u_lead');
+    expect(() => lead('delegate.save', { delegate_id: 'u_mgr', starts_on: '2026-10-05', ends_on: '2026-10-06' })).toThrow(/이미/);
+    expect(() => env.as('u_member')('delegate.save', { delegate_id: 'u_mgr', starts_on: '2026-10-05', ends_on: '2026-10-06' })).toThrow();
+  });
+});
+
+describe('재고: 권장 수량 · 실사 · 주문 중', () => {
+  it('실사는 바뀐 줄만 기록, 주문 중 표시', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    const a = off('inventory.create', { site_id: 'site_20', product_name: 'PBS', cat_no: 'P-1', quantity: 2 }).inventory;
+    const b = off('inventory.create', { site_id: 'site_20', product_name: 'DMEM', cat_no: '11965-092', quantity: 4 }).inventory;
+    off('inventory.setMin', { lines: [{ id: a.id, min_qty: 3 }] });
+    expect(() => env.as('u_member')('inventory.setMin', { lines: [{ id: a.id, min_qty: 1 }] })).toThrow();
+    const r = env.as('u_mgr')('inventory.audit', { site_id: 'site_20', lines: [{ id: a.id, qty: 2 }, { id: b.id, qty: 3 }] });
+    expect([r.audit.checked_count, r.audit.changed_count]).toEqual([2, 1]);
+    const m = env.as('u_member');
+    m('cart.add', ITEM);
+    m('order.submit', {});
+    const inv = m('inventory');
+    expect(inv.onOrder['site_20|11965092'].pending).toBe(2);
+    expect(m('todo').cart).toBe(0);
+    expect(env.as('u_lead')('todo').approvalsPending).toBe(1);
+  });
+  it('통합 검색은 대소문자 · 띄어쓰기 무시', () => {
+    const env = makeEnv();
+    env.as('u_officer')('inventory.create', { site_id: 'site_20', product_name: 'Lipofectamine 3000', quantity: 1 });
+    expect(env.as('u_member')('search', { q: 'lipo fect' }).inventory.length).toBe(1);
+  });
+});
+
+describe('보관 관리', () => {
+  const payload = { date: '2026-10-07', name: 'A549', passage: 'P13', building: '20', host: 'Homo sapiens', selection_marker: '없음' };
+  it('Put in 신청 → 자리 예약 → 승인 → 기록 · vial, Take out 마지막 vial', () => {
+    const env = makeEnv();
+    const m = env.as('u_member');
+    const tank = env.db.all('storage_tanks').find((t) => t.building === '20' && t.name === 'CAR Tank')!;
+    const r = m('storage.request', { target: 'cell', action: 'put_in', payload, places: [{ tank_id: tank.id, rack: 1, box: 1, positions: [1, 2] }] }).request;
+    expect(r.quantity).toBe(2);
+    expect(() => env.as('u_lead')('storage.request', { target: 'cell', action: 'put_in', payload, places: [{ tank_id: tank.id, rack: 1, box: 1, positions: [2] }] })).toThrow(/승인 대기/);
+    expect(() => m('storage.approve', { ids: [r.id] })).toThrow(/행정담당자/);
+    env.as('u_officer')('storage.approve', { ids: [r.id] });
+    expect(env.db.all('cell_vials').length).toBe(2);
+    expect(env.db.all('cell_logs')[0].count).toBe(2);
+    const lot = env.db.all('cell_lots')[0];
+    const vialIds = env.db.all('cell_vials').map((v) => v.id);
+    const t = env.as('u_lead')('storage.request', { target: 'cell', action: 'take_out', lot_id: lot.id, vial_ids: vialIds }).request;
+    expect(() => m('storage.request', { target: 'cell', action: 'take_out', lot_id: lot.id, vial_ids: [vialIds[0]] })).toThrow(/승인 대기/);
+    env.as('u_officer')('storage.reject', { ids: [t.id], reason: '확인 필요' });
+    expect(env.db.get('storage_requests', t.id)!.status).toBe('rejected');
+  });
+  it('시흥은 업데이트 예정이라 신청을 받지 않는다 · 칸 수를 넘으면 거절', () => {
+    const env = makeEnv();
+    const m = env.as('u_member');
+    expect(() => m('storage.request', { target: 'cell', action: 'put_in', payload: { ...payload, building: '시흥' }, places: [] })).toThrow(/업데이트 예정/);
+    const tank3 = env.db.all('storage_tanks').find((t) => t.name === 'Tank3')!;
+    expect(() => m('storage.request', { target: 'cell', action: 'put_in', payload, places: [{ tank_id: tank3.id, rack: 1, box: 1, positions: [31] }] })).toThrow(/칸 수/);
+    expect(() => m('storage.request', { target: 'cell', action: 'put_in', payload, places: [{ tank_id: tank3.id, rack: 4, box: 1, positions: [1] }] })).toThrow(/Rack 4/);
+  });
+  it('E.coli: 승인 대기 Take out 수량만큼 다른 신청에서 꺼낼 수 없다', () => {
+    const env = makeEnv();
+    const m = env.as('u_member');
+    const off = env.as('u_officer');
+    const p = m('storage.request', { target: 'ecoli', action: 'put_in', quantity: 2, payload: { date: '2026-10-07', name: 'pUC19', host: 'Escherichia coli DH5α', site_id: 'site_20' } }).request;
+    off('storage.approve', { ids: [p.id] });
+    const stock = env.db.all('ecoli_stocks')[0];
+    m('storage.request', { target: 'ecoli', action: 'take_out', stock_id: stock.id, quantity: 2 });
+    expect(() => m('storage.request', { target: 'ecoli', action: 'take_out', stock_id: stock.id, quantity: 1 })).toThrow(/0개/);
+  });
+  it('빈 자리 추천: 같은 이름 옆 → 이어진 빈 자리 → 나눔', () => {
+    const env = makeEnv();
+    const tanks = env.db.all('storage_tanks');
+    const car = tanks.find((t) => t.building === '20' && t.name === 'CAR Tank')!;
+    const lot = { id: 'l1', name: 'A549', building: '20' } as any;
+    const vials = [1, 2, 3].map((p) => ({ id: `v${p}`, lot_id: 'l1', tank_id: car.id, rack: 2, box: 3, position: p, put_log_id: '', take_log_id: '' }));
+    const occ = occupancy(vials, []);
+    const c = recommendCandidates({ tanks, building: '20', tankId: car.id, count: 5, name: 'a549', lots: [lot], vials, occ });
+    expect(c[0].places).toEqual([{ tank_id: car.id, rack: 2, box: 3, positions: [4, 5, 6, 7, 8] }]);
+    const cane = tanks.find((t) => t.name === 'Tank4')!;
+    const c2 = recommendCandidates({ tanks, building: '20', tankId: cane.id, count: 7, lots: [], vials: [], occ: new Map() });
+    expect(c2[0].places.length).toBe(2);
+    expect(c2[0].places[0].positions.length).toBe(5);
+    expect(checkPutPlaces(tanks, '20', c2[0].places, new Map())).toBeNull();
+  });
+});
