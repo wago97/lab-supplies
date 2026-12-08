@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-07
+// 물품 관리 API · 2026-12-08
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -1815,7 +1815,7 @@ ${ctx.appUrl}` });
     { id: "site_20", name: "20동", ship_label: "강영임 - (서울대, 20동) 박서연", hint: "RT · 시약장 · 4도 챔버 · 컬쳐룸" },
     { id: "site_cichlid", name: "시클리드", ship_label: "강영임 - (구로) 남궁이서", hint: "실험실 · 셀방 · 창고" },
     { id: "site_abion", name: "에이비온", ship_label: "강영임 - (에이비온) 이윤주", hint: "셀룸 · 915호 · 903호 · Cold Room" },
-    { id: "site_siheung", name: "시흥", ship_label: "강영임 - (시흥) 허남헌", hint: "" }
+    { id: "site_siheung", name: "시흥", ship_label: "강영임 - (시흥) 신수민", hint: "" }
   ];
   var SEED_OPTIONS = {
     product_group: ["Culture", "Etc", "Pipet", "Pipet tip", "Plasticwares", "Reagent", "Antibody", "DNA", "RNA", "kit", "buffer", "Medium", "Purification"],

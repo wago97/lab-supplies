@@ -9,7 +9,7 @@ export const SEED_SITES: { id: string; name: string; ship_label: string; hint: s
   { id: 'site_20', name: '20동', ship_label: '강영임 - (서울대, 20동) 박서연', hint: 'RT · 시약장 · 4도 챔버 · 컬쳐룸' },
   { id: 'site_cichlid', name: '시클리드', ship_label: '강영임 - (구로) 남궁이서', hint: '실험실 · 셀방 · 창고' },
   { id: 'site_abion', name: '에이비온', ship_label: '강영임 - (에이비온) 이윤주', hint: '셀룸 · 915호 · 903호 · Cold Room' },
-  { id: 'site_siheung', name: '시흥', ship_label: '강영임 - (시흥) 허남헌', hint: '' },
+  { id: 'site_siheung', name: '시흥', ship_label: '강영임 - (시흥) 신수민', hint: '' },
 ];
 export const SEED_OPTIONS: Record<OptionType, string[]> = {
   product_group: ['Culture', 'Etc', 'Pipet', 'Pipet tip', 'Plasticwares', 'Reagent', 'Antibody', 'DNA', 'RNA', 'kit', 'buffer', 'Medium', 'Purification'],
