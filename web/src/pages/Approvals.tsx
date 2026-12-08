@@ -8,6 +8,7 @@ import { useItemDrawer } from '../components/ItemDrawer';
 import { initial, mmdd, SOURCE, sum, won } from '../lib/format';
 import type { OrderItem, RefSource } from '../../../server/src/types';
 import { approvalRole } from '../../../server/src/domain/routing';
+import { DelegationBox, PickApprove } from '../components/ApprovalExtras';
 
 type ScopeKey = string; // lead:<team> | mgr:<site> | head:<site>
 type Tab = 'pending' | 'bounced' | 'sent' | 'done';
@@ -20,11 +21,13 @@ export function Approvals() {
   const q = useQuery({ queryKey: ['approvals'], queryFn: () => api<{ items: OrderItem[]; stock: Record<string, number> }>('approvalsList') });
   const stock = q.data?.stock || {};
   const s = me.scope;
+  const via = (k: string) => (s.via[k] ? `대리 · ${name(s.via[k])} · ` : '');
   const scopes: { key: ScopeKey; label: string }[] = [
-    ...s.leadTeamIds.map((t) => ({ key: `lead:${t}`, label: `팀장 · ${teamName(t)}` })),
-    ...s.managerSiteIds.map((x) => ({ key: `mgr:${x}`, label: `공용물품 관리자 · ${siteName(x)}` })),
-    ...s.headSiteIds.filter((x) => !s.managerSiteIds.includes(x)).map((x) => ({ key: `head:${x}`, label: `동장 · ${siteName(x)}` })),
+    ...s.leadTeamIds.map((t) => ({ key: `lead:${t}`, label: `${via(`lead:${t}`)}팀장 · ${teamName(t)}` })),
+    ...s.managerSiteIds.map((x) => ({ key: `mgr:${x}`, label: `${via(`mgr:${x}`)}공용물품 관리자 · ${siteName(x)}` })),
+    ...s.headSiteIds.filter((x) => !s.managerSiteIds.includes(x)).map((x) => ({ key: `head:${x}`, label: `${via(`head:${x}`)}동장 · ${siteName(x)}` })),
   ];
+  const [pick, setPick] = useState<OrderItem[] | null>(null);
   const [scope, setScope] = useState<ScopeKey>(scopes[0]?.key || '');
   const [tab, setTab] = useState<Tab>('pending');
   const [round, setRound] = useState('');
@@ -92,7 +95,7 @@ export function Approvals() {
         { value: 'revise', label: '수정 요청', desc: '사유와 함께 신청자에게 돌려보냅니다. 수정 후 다시 요청할 수 있어요.' },
         { value: 'reject', label: '반려', desc: '사유를 남기고 이 요청을 종료합니다.', danger: true },
       ],
-      reason: { label: xs.length > 1 ? '사유 · 고른 품목의 신청자 모두에게 같은 사유가 갑니다' : '사유', required: true, initial: forward ? xs[0].admin_return_reason : '' },
+      reason: { label: xs.length > 1 ? '사유 · 고른 품목의 신청자 모두에게 같은 사유가 전달됩니다' : '사유', required: true, initial: forward ? xs[0].admin_return_reason : '', quick: 'order_approval', placeholder: '예: 재고가 있습니다. 먼저 재고를 쓰고 다음 차수에 요청해 주세요.' },
       email: { event: 'revise', preview: { event: 'revise', ids: xs.map((x) => x.id) } },
       run: (r) => {
         const action = forward || r.mode === 'revise' ? 'approval.revise' : 'approval.reject';
@@ -105,7 +108,7 @@ export function Approvals() {
       title: '이 품목을 반려할까요?',
       lines: [it.product_name, `신청자 ${name(it.requester_id)}`, `행정담당자 사유: ${it.admin_return_reason}`, '이번 주문에서 제외되고 신청자에게 알립니다.'],
       irreversible: true,
-      reason: { label: '반려 사유', required: true, initial: it.admin_return_reason },
+      reason: { label: '반려 사유', required: true, initial: it.admin_return_reason, quick: 'order_approval' },
       email: { event: 'reject', preview: { event: 'reject', ids: [it.id] } },
       run: (r) => act('approval.reject', { ids: [it.id], reason: r.reason, email: r.email }, '반려했습니다'),
     });
@@ -115,7 +118,7 @@ export function Approvals() {
     confirm({
       title: '동장 수정을 저장할까요?',
       lines: [it.product_name, `수량 ${it.quantity} → ${nq}`, `신청 ${name(it.requester_id)} · 승인한 팀장 ${name(it.approver_id)}`, '최종 주문장에 “동장이 수량 조정”으로 표시됩니다.'],
-      reason: { label: '사유 · 선택', placeholder: '예: 사이트 재고가 있습니다' },
+      reason: { label: '사유 · 선택', placeholder: '예: 같은 컬럼이 Cold Room에 남아 있습니다', quick: 'order_approval' },
       email: { event: 'head_change', preview: { event: 'head_edit', ids: [it.id] } },
       run: (r) => act('head.edit', { id: it.id, quantity: nq, reason: r.reason, email: r.email }, '수정을 저장했습니다'),
     });
@@ -125,7 +128,7 @@ export function Approvals() {
       title: '이 품목을 반려할까요?',
       lines: [it.product_name, `신청 ${name(it.requester_id)} · 승인한 팀장 ${name(it.approver_id)}`, '이번 주문에서 제외되고 신청자 · 팀장에게 알립니다.'],
       irreversible: true,
-      reason: { label: '반려 사유', required: true },
+      reason: { label: '반려 사유', required: true, quick: 'order_approval' },
       email: { event: 'head_change', preview: { event: 'head_reject', ids: [it.id] } },
       run: (r) => act('head.reject', { id: it.id, reason: r.reason, email: r.email }, '반려했습니다'),
     });
@@ -151,6 +154,11 @@ export function Approvals() {
           </label>
         )}
       </div>
+
+      <DelegationBox />
+      {pick && <PickApprove items={pick} amount={amount} effQty={effQty} name={name} selfId={me.user.id}
+        onClose={() => setPick(null)}
+        onApprove={(xs, email) => act('approval.approve', { lines: approveLines(xs), email }, `${xs.length}건 승인했습니다`).then(() => { setSel(new Set()); setPick(null); })} />}
 
       <div className="row between">
         <div className="seg" role="tablist">
@@ -197,7 +205,7 @@ export function Approvals() {
               <label className="field grow" style={{ maxWidth: 420 }}><span className="lbl">품목 또는 신청자 검색</span><input className="input" placeholder="품목명 · Cat# · 신청자 이름" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
               {tab === 'pending' && (
                 <div className="row" style={{ gap: 24, marginLeft: 'auto' }}>
-                  <div className="col" style={{ gap: 0 }}><span className="small muted">승인 대기 합계</span><b className="mono" style={{ fontSize: 18 }}>{won(sum(pending.map(amount)))}</b>{pending.some((i) => effPrice(i) === null) && <span className="small muted">금액 미정 {pending.filter((i) => effPrice(i) === null).length}건 제외</span>}</div>
+                  <div className="col" style={{ gap: 0 }}><span className="small muted">{who.length === 1 && !search ? `${name(who[0])} 신청분 예상 합계` : who.length || search ? '검색 결과 예상 합계' : '승인 대기 예상 합계'}</span><b className="mono" style={{ fontSize: 18 }}>{won(sum(pending.map(amount)))}</b>{pending.some((i) => effPrice(i) === null) && <span className="small muted">금액 미정 {pending.filter((i) => effPrice(i) === null).length}건 제외</span>}</div>
                   <div className="col" style={{ gap: 0 }}><span className="small muted">선택한 품목 합계</span><b className="mono" style={{ fontSize: 18, color: '#001871' }}>{won(sum(selected.map(amount)))}</b><span className="small muted">{selected.length}건 선택</span></div>
                 </div>
               )}
@@ -215,10 +223,12 @@ export function Approvals() {
           <section className="card clip">
             {tab === 'pending' && (
               <div className="card-head">
-                <label className="check"><input type="checkbox" checked={pending.length > 0 && selected.length === pending.length} onChange={(e) => setSel(e.target.checked ? new Set(pending.map((x) => x.id)) : new Set())} />모두 선택</label>
+                <span className="row"><label className="check"><input type="checkbox" checked={pending.length > 0 && selected.length === pending.length} onChange={(e) => setSel(e.target.checked ? new Set(pending.map((x) => x.id)) : new Set())} />모두 선택</label>
+                  <b style={{ color: '#001871' }}>{selected.length ? `${selected.length}개 선택${selected.some((i) => effPrice(i) === null) ? ` · 금액 미정 ${selected.filter((i) => effPrice(i) === null).length}건 제외` : ''}` : '선택한 품목 없음'}</b>
+                  {pending.length !== pendingAll.length && <span className="small muted">{pendingAll.length}건 중 {pending.length}건 표시</span>}</span>
                 <div className="row">
-                  <button className="btn danger-outline sm" disabled={!selected.length} onClick={() => reviseOrReject(selected)}>일괄 반려</button>
-                  <button className="btn primary sm" disabled={!selected.length} onClick={() => approve(selected)}>일괄 승인 {selected.length || ''}</button>
+                  <button className="btn primary sm" disabled={!selected.length} onClick={() => setPick(selected)}>선택 항목 일괄 승인</button>
+                  <button className="btn danger-outline sm" disabled={!selected.length} onClick={() => reviseOrReject(selected)}>선택 항목 일괄 반려</button>
                 </div>
               </div>
             )}

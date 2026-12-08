@@ -218,7 +218,13 @@ export class SheetsDb implements Db {
       const current = sh.getLastColumn() > 0 ? sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String) : [];
       const missing = cols.filter((c) => !current.includes(c));
       if (!current.filter(Boolean).length) sh.getRange(1, 1, 1, cols.length).setValues([cols]);
-      else if (missing.length) sh.getRange(1, current.length + 1, 1, missing.length).setValues([missing]);
+      else if (missing.length) {
+        sh.getRange(1, current.length + 1, 1, missing.length).setValues([missing]);
+        // 새로 생긴 active 열은 기존 행을 '사용 중'으로 채운다 (빈칸은 false로 읽히므로)
+        const ai = missing.indexOf('active');
+        const n = sh.getLastRow() - 1;
+        if (ai >= 0 && n > 0) sh.getRange(2, current.length + 1 + ai, n, 1).setValues(Array.from({ length: n }, () => ['TRUE']));
+      }
       const width = Math.max(cols.length, sh.getLastColumn());
       sh.getRange(1, 1, sh.getMaxRows(), width).setNumberFormat('@');
       sh.getRange(1, 1, 1, width).setFontWeight('bold').setBackground('#FAF8F3');

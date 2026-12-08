@@ -9,7 +9,7 @@ import { Kind, SourceChip, StatusChip, Tag } from '../components/Chips';
 import { Icon } from '../components/Icons';
 import { amountOf, dateKo, mmdd, sum, TEMP, TEMP_OPTIONS, won } from '../lib/format';
 import { catNorm } from '../../../server/src/domain/catNorm';
-import type { OrderItem, Temp } from '../../../server/src/types';
+import type { InventoryItem, OrderItem, Temp } from '../../../server/src/types';
 
 type Form = {
   product_name: string; cat_no: string; brand: string; size: string; quantity: string; product_group: string; exp_type: string;
@@ -45,6 +45,7 @@ export function OrderRequest() {
   const [acOpen, setAcOpen] = useState(false);
   const [paste, setPaste] = useState<string | null>(null);
   const [err, setErr] = useState('');
+  const [sent, setSent] = useState(0);
   const set = (k: keyof Form, v: string) => setF((x) => ({ ...x, [k]: v }));
   const opts = (type: string) => me.options.filter((o) => o.type === type && o.active);
 
@@ -55,6 +56,24 @@ export function OrderRequest() {
     const t = setTimeout(() => api<{ results: Past[] }>('pastLookup', { q: term }).then((r) => setPast(r.results)).catch(() => {}), 250);
     return () => clearTimeout(t);
   }, [f.product_name, pastPick]);
+
+  // 재고의 '주문 신청'으로 들어온 경우: 구분 공용 · 그 사이트 · 재고 값으로 채운다
+  const fromId = params.get('from');
+  const invQ = useQuery({ queryKey: ['inventory'], queryFn: () => api<{ items: InventoryItem[] }>('inventory'), enabled: !!fromId });
+  useEffect(() => {
+    if (!fromId || !invQ.data) return;
+    const inv = invQ.data.items.find((r) => r.id === fromId);
+    if (inv) {
+      setKind('common'); setSiteId(inv.site_id);
+      setF({ ...EMPTY, product_name: inv.product_name, cat_no: inv.cat_no, brand: inv.brand, size: inv.size, quantity: params.get('qty') || '1',
+        product_group: inv.category, exp_type: inv.exp_category, storage_temp: inv.storage_temp });
+      setEditId(null); setFixId(null);
+      setAck(true);
+      api<{ results: Past[] }>('pastLookup', { q: inv.cat_no || inv.product_name }).then((r) => setPastPick(r.results.find((x) => x.cat_no === inv.cat_no) || null)).catch(() => {});
+    }
+    setParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromId, invQ.data]);
 
   // 홈에서 '수정하기'로 들어온 경우
   useEffect(() => {
@@ -140,8 +159,8 @@ export function OrderRequest() {
         ...cart.map((c) => `· ${c.product_name} × ${c.quantity}`),
       ],
       body: missingApprover.length ? <div className="warn">승인자가 지정되지 않은 품목 {missingApprover.length}건이 있습니다. 행정담당자가 지정할 때까지 승인 대기로 남습니다.</div> : undefined,
-      email: { event: 'submit', preview: { event: 'submit', ids: cart.map((c) => c.id) } },
-      run: (r) => act('order.submit', { ids: cart.map((c) => c.id), email: r.email }, (x: any) => `승인 요청했습니다 · ${x.items.length}건`),
+      email: { event: 'submit', preview: { event: 'submit', ids: cart.map((c) => c.id) }, to: `승인자 ${routes.map(([k]) => k.replace(/ \(.*\)$/, '')).join(' · ')}` },
+      run: (r) => act('order.submit', { ids: cart.map((c) => c.id), email: r.email }, (x: any) => `승인 요청했습니다 · ${x.items.length}건`).then((x: any) => setSent(x.items.length)),
     });
 
   const clearAll = () =>
@@ -179,6 +198,9 @@ export function OrderRequest() {
         </div>
       </div>
 
+      {sent > 0 && (
+        <div className="ok row between"><span><b>품목 {sent}개의 승인 요청을 보냈습니다.</b> 홈의 ‘내 요청’에서 진행 상태를 볼 수 있습니다.</span><button className="btn ghost sm" onClick={() => setSent(0)}>닫기</button></div>
+      )}
       {(fixable.length > 0 || pending.length > 0) && (
         <section className="card clip">
           <div className="card-head"><h2>보낸 요청 · 승인 전</h2><span className="small muted">수정 요청 받은 품목은 고쳐서 다시 요청하고, 승인 전에는 취소할 수 있습니다.</span></div>

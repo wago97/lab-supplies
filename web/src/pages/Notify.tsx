@@ -105,13 +105,15 @@ export function Notify() {
           </section>
           <section className="card pad col" style={{ gap: 6 }}>
             <h2>상태가 바뀔 때 가는 알림</h2>
-            <span className="small muted">주문 상태가 바뀌면 관련된 사람의 앱 알림에 항상 남습니다. 이메일은 처리하는 사람이 확인 창에서 ‘이메일로도 알리기’를 고를 때만 갑니다 (기본값은 설정에서).</span>
+            <span className="small muted">주문 상태가 바뀌면 아래 사람의 홈 알림에 표시됩니다. 이메일은 기본으로 보내지 않고, 결정하는 사람이 확인 창에서 ‘이메일도 보내기’를 골라야 같은 사람에게 발송됩니다.</span>
             <ul className="small" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.8 }}>
               <li>승인 요청 → 팀장 · 공용물품 관리자 · 동장</li>
               <li>수정 요청 · 반려 · 승인 → 주문자</li>
               <li>행정담당자의 수정 요청 · 반려 → 승인자와 주문자</li>
               <li>동장의 수정 · 반려 → 주문자, 승인한 팀장</li>
               <li>주문 완료 · 입고 완료 → 주문자</li>
+              <li>보관 신청 → 행정담당자 · 사이트 관리자, 승인 · 반려 → 신청자</li>
+              <li>마감 하루 전 안내 · 마감 시 재알림 이메일은 설정에서 켜야 나갑니다 (기본 꺼짐)</li>
             </ul>
           </section>
         </div>

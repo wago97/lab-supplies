@@ -1,4 +1,5 @@
-import { NavLink, Outlet, Link } from 'react-router-dom';
+import { useState } from 'react';
+import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api, MOCK } from '../api/client';
 import { roleLabel, useSession } from '../lib/session';
@@ -14,18 +15,44 @@ export function useCurrentRound() {
   return cur ? { round: cur, d: dday(cur.deadline_at, now) } : null;
 }
 
+export type Todo = {
+  revise: number; reviseReason: string; cart: number; roundDeadline: string; storageRejected: { cell: number; ecoli: number };
+  approvals: number; approvalsPending: number; approvalsBounced: number; approvalsOldest: string; approvalsVia: number;
+  receiving: number; receivingDelayed: number; inventoryNeed: number; inventoryNeedOnOrder: number;
+  finalQueue: number; finalNoQuote: number; storageApprovals: number; storageApprovalsCell: number; delayedAll: number;
+  prevRound: { id: string; name: string } | null;
+};
+/** 홈 '할 일'과 메뉴 배지가 같은 숫자를 쓴다 */
+export const useTodo = () => useQuery({ queryKey: ['todo'], queryFn: () => api<Todo>('todo'), refetchInterval: 120_000 });
+
+function GlobalSearch() {
+  const nav = useNavigate();
+  const [q, setQ] = useState('');
+  const go = () => q.trim().length >= 2 && nav(`/search?q=${encodeURIComponent(q.trim())}`);
+  return (
+    <div className="gs-wrap" role="search">
+      <form className="gs" onSubmit={(e) => { e.preventDefault(); go(); }}>
+        <Icon name="search" size={16} />
+        <input type="search" aria-label="통합 검색어" placeholder="통합 검색 — 품목명 · Cat# · 세포 · plasmid" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button type="submit">검색</button>
+      </form>
+    </div>
+  );
+}
+
 export function AppShell() {
   const { me, logout, teamName } = useSession();
   const cur = useCurrentRound();
-  const inbox = useQuery({ queryKey: ['inbox'], queryFn: () => api('inbox'), refetchInterval: 120_000 });
+  const inbox = useQuery({ queryKey: ['inbox'], queryFn: () => api<{ unread: number }>('inbox'), refetchInterval: 120_000 });
+  const todo = useTodo().data;
   const s = me.scope;
   const admin = isAdminish(s);
   const approver = hasApproval(s);
-  const Item = ({ to, icon, label, badge }: { to: string; icon: string; label: string; badge?: number }) => (
+  const Item = ({ to, icon, label, badge, outline, title }: { to: string; icon: string; label: string; badge?: number; outline?: boolean; title?: string }) => (
     <NavLink to={to} end={to === '/'} className={({ isActive }) => (isActive ? 'active' : '')}>
       <Icon name={icon} />
       <span>{label}</span>
-      {!!badge && <span className="badge" aria-label={`읽지 않음 ${badge}건`}>{badge}</span>}
+      {!!badge && <span className={`badge${outline ? ' outline' : ''}`} title={title} aria-label={`${title || ''} ${badge}건`}>{badge}</span>}
     </NavLink>
   );
   return (
@@ -35,8 +62,8 @@ export function AppShell() {
           <img src="./logo.svg" alt="" />
           <span className="stack"><span className="t1">서울대학교 분자병리학실험실</span><span className="t2">물품 관리</span></span>
         </Link>
-        <div className="grow" />
-        {MOCK && <span className="round-chip" style={{ borderColor: '#E6B5AF', color: '#FBE3E0' }}>시험 모드 (mock)</span>}
+        <GlobalSearch />
+        {MOCK && <span className="round-chip" style={{ borderColor: '#E6B5AF', color: '#FBE3E0' }}>시험 모드</span>}
         {cur ? (
           <span className="round-chip"><b>{cur.round.name}</b>마감 {dateKo(cur.round.deadline_at)} · {cur.d === 0 ? '오늘 마감' : `D-${cur.d}`}</span>
         ) : (
@@ -55,23 +82,31 @@ export function AppShell() {
         <nav className="nav" aria-label="주 메뉴">
           <div className="sec">주문 · 재고</div>
           <Item to="/" icon="home" label="홈" />
-          <Item to="/order" icon="plus" label="주문 요청" />
+          <Item to="/order" icon="plus" label="주문 요청" badge={todo?.cart} outline title="담아 둔 품목 수" />
           <Item to="/inventory" icon="box" label="재고" />
-          <Item to="/inbox" icon="inbox" label="알림" badge={inbox.data?.unread} />
+          <Item to="/inbox" icon="inbox" label="알림" badge={inbox.data?.unread} title="읽지 않음" />
           <div className="sec">보관 관리</div>
-          <span className="muted small" style={{ padding: '0 12px', minHeight: 32, display: 'flex', alignItems: 'center' }}>Cell 보관 · E.coli stock (2단계 예정)</span>
-          {(approver || admin) && <div className="sec">승인 · 입고</div>}
-          {approver && <Item to="/approvals" icon="check" label="승인함" />}
-          {(approver || admin) && <Item to="/receiving" icon="truck" label="입고" />}
+          <Item to="/cell" icon="cell" label="Cell 보관" />
+          <Item to="/ecoli" icon="ecoli" label="E.coli stock" />
+          {admin && <Item to="/storage-approve" icon="check" label="보관 신청 승인" badge={todo?.storageApprovals} title="처리할 건수" />}
+          {approver && (
+            <>
+              <div className="sec">승인 · 입고</div>
+              <Item to="/approvals" icon="check" label="승인함" badge={todo?.approvals} title="처리할 건수" />
+              {!admin && <Item to="/receiving" icon="truck" label="입고" badge={todo?.receiving} title="처리할 건수" />}
+            </>
+          )}
           {admin && (
             <>
               <div className="sec">주문 처리</div>
-              <Item to="/final" icon="list" label="최종 주문장" />
+              <Item to="/final" icon="list" label="최종 주문장" badge={todo?.finalQueue} title="처리할 건수" />
+              <Item to="/receiving" icon="truck" label="입고" badge={todo?.receiving} title="처리할 건수" />
               <Item to="/notify" icon="bell" label="알림 보내기" />
               <div className="sec">관리</div>
               <Item to="/settings" icon="gear" label="설정" />
             </>
           )}
+          <p className="help">역할에 따라 메뉴가 달라집니다. 승인함 · 입고는 팀장 · 공용물품 관리자 · 동장, 최종 주문장 · 알림 보내기 · 보관 신청 승인은 행정담당자와 사이트 관리자에게 보입니다.</p>
         </nav>
         <main className="main">
           <Outlet />

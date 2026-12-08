@@ -39,11 +39,10 @@ export function dailyJobs(ctx: Ctx) {
     const users = ctx.db.all('users').filter((u) => u.active && u.enrollment !== 'graduated').map((u) => u.id);
     broadcast(ctx, users, 'deadline', `${cur.name} 주문 마감이 내일입니다`, `${cur.name} 주문 요청은 내일(${cur.deadline_at}) 자정까지 승인 요청해 주세요.`, st.deadline_reminder_email);
     log.push('deadline notice');
-    if (st.deadline_pending_reminder) {
-      const pending = ctx.db.all('order_items').filter((i) => i.status === 'pending');
-      deliver(ctx, pending.map((it) => ({ userIds: approverIdsOf(ctx.db, it), kind: 'deadline_pending', title: '승인 대기 중인 품목이 있습니다', lines: [`${it.product_name} × ${it.quantity}`] })), st.deadline_reminder_email);
-      log.push(`pending reminder ${pending.length}`);
-    }
+    // 승인 대기 재알림: 홈 알림은 항상, 이메일은 설정에서 켰을 때만
+    const pending = ctx.db.all('order_items').filter((i) => i.status === 'pending');
+    deliver(ctx, pending.map((it) => ({ userIds: approverIdsOf(ctx.db, it), kind: 'deadline_pending', title: '승인 대기 중인 품목이 있습니다', lines: [`${it.product_name} × ${it.quantity}`] })), st.deadline_pending_reminder);
+    log.push(`pending reminder ${pending.length}`);
   }
   return log;
 }

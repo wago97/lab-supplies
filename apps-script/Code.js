@@ -2819,7 +2819,12 @@ ${ctx.appUrl}` });
         const current = sh.getLastColumn() > 0 ? sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String) : [];
         const missing = cols.filter((c) => !current.includes(c));
         if (!current.filter(Boolean).length) sh.getRange(1, 1, 1, cols.length).setValues([cols]);
-        else if (missing.length) sh.getRange(1, current.length + 1, 1, missing.length).setValues([missing]);
+        else if (missing.length) {
+          sh.getRange(1, current.length + 1, 1, missing.length).setValues([missing]);
+          const ai = missing.indexOf("active");
+          const n = sh.getLastRow() - 1;
+          if (ai >= 0 && n > 0) sh.getRange(2, current.length + 1 + ai, n, 1).setValues(Array.from({ length: n }, () => ["TRUE"]));
+        }
         const width = Math.max(cols.length, sh.getLastColumn());
         sh.getRange(1, 1, sh.getMaxRows(), width).setNumberFormat("@");
         sh.getRange(1, 1, 1, width).setFontWeight("bold").setBackground("#FAF8F3");
@@ -2867,9 +2872,9 @@ ${ctx.appUrl}` });
     }
   ];
   var SEED_REASONS = {
-    order_approval: ["Cat# 확인 필요", "사이트 재고 있음", "수량 조정 필요", "용량(규격) 확인 필요", "대체품 검토", "이번 차수 예산 초과"],
-    final_order: ["단종", "규격 확인", "Cat# 확인 필요", "업체 재고 없음 · 납기 지연", "중복 요청", "가격 재확인 필요"],
-    storage: ["보관위치 확인 필요", "명칭 · passage 확인 필요", "숙주생물체 · marker 확인 필요", "실물 확인 후 다시 신청", "중복 신청", "자리 부족 · 다른 위치로"]
+    order_approval: ["Cat# 확인 필요", "규격 · 용량 확인 필요", "재고가 있습니다. 먼저 재고를 써 주세요.", "수량을 줄여 주세요.", "금액이 큽니다. 견적을 확인해 주세요.", "다음 차수에 다시 요청해 주세요."],
+    final_order: ["Cat# 확인 필요", "규격 · 용량 확인 필요", "Brand나 제품 링크를 적어 주세요.", "견적을 받을 수 없는 품목입니다.", "단종 · 품절입니다. 대체품을 알려 주세요.", "수량 확인 필요"],
+    storage: ["보관위치를 다시 확인해 주세요.", "세부 위치를 box 번호까지 적어 주세요.", "이미 다른 stock이 있는 자리입니다.", "다른 사이트 보관 대상입니다.", "이름을 표준 표기로 고쳐 주세요.", "수량 확인 필요"]
   };
   function seedBase(db, firstAdminEmail, now) {
     if (!db.all("teams").length) SEED_TEAMS.forEach((name, i) => db.insert("teams", { id: `team_${i + 1}`, name, lead_user_id: "", active: true, sort_order: i + 1 }));
@@ -2931,11 +2936,9 @@ ${ctx.appUrl}` });
       const users = ctx.db.all("users").filter((u) => u.active && u.enrollment !== "graduated").map((u) => u.id);
       broadcast(ctx, users, "deadline", `${cur.name} 주문 마감이 내일입니다`, `${cur.name} 주문 요청은 내일(${cur.deadline_at}) 자정까지 승인 요청해 주세요.`, st.deadline_reminder_email);
       log.push("deadline notice");
-      if (st.deadline_pending_reminder) {
-        const pending = ctx.db.all("order_items").filter((i) => i.status === "pending");
-        deliver(ctx, pending.map((it) => ({ userIds: approverIdsOf(ctx.db, it), kind: "deadline_pending", title: "승인 대기 중인 품목이 있습니다", lines: [`${it.product_name} × ${it.quantity}`] })), st.deadline_reminder_email);
-        log.push(`pending reminder ${pending.length}`);
-      }
+      const pending = ctx.db.all("order_items").filter((i) => i.status === "pending");
+      deliver(ctx, pending.map((it) => ({ userIds: approverIdsOf(ctx.db, it), kind: "deadline_pending", title: "승인 대기 중인 품목이 있습니다", lines: [`${it.product_name} × ${it.quantity}`] })), st.deadline_pending_reminder);
+      log.push(`pending reminder ${pending.length}`);
     }
     return log;
   }

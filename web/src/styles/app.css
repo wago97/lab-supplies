@@ -87,8 +87,8 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 
 /* 입력 */
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.field > span.lbl { font-size: 14px; font-weight: 600; color: var(--nav-text); }
-.field > span.lbl em { color: var(--danger); font-style: normal; }
+.field > .lbl { font-size: 14px; font-weight: 600; color: var(--nav-text); }
+.field > .lbl em { color: var(--danger); font-style: normal; }
 .input, .select, .textarea { min-height: 44px; padding: 0 12px; border: 1px solid var(--input); border-radius: 10px; background: #fff; width: 100%; }
 .textarea { padding: 10px 12px; min-height: 96px; resize: vertical; }
 .input.sm, .select.sm { min-height: 36px; padding: 0 10px; border-radius: 8px; font-size: 14px; }
@@ -169,3 +169,22 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 /* 가로 줄 안의 입력은 내용 폭으로 */
 .row > .input, .row > .select, td > .select, td > .input { width: auto; }
 .row > .input.grow { flex: 1 1 200px; }
+
+/* Page 3: 머리글 통합 검색 · 메뉴 배지 · 할 일 */
+.gs-wrap { flex: 1 1 320px; display: flex; justify-content: center; }
+.gs { display: flex; align-items: center; width: 100%; max-width: 500px; height: 40px; border-radius: 10px; background: #fff; overflow: hidden; }
+.gs:focus-within { box-shadow: 0 0 0 3px #C9B48A; }
+.gs input { flex: 1 1 auto; border: 0; outline: 0; height: 100%; padding: 0 10px; font-size: 14px; color: var(--text); background: transparent; min-width: 0; }
+.gs button { height: 100%; border: 0; padding: 0 14px; background: #E6D9BC; color: var(--blue); font-weight: 700; font-size: 14px; }
+.gs svg { margin-left: 12px; color: #5E6273; flex: none; }
+.nav .badge.outline { background: #fff; border: 1px solid #8B6F4E; color: #5C4425; }
+.nav .help { margin: 16px 12px 0; font-size: 12px; line-height: 1.5; color: var(--cap); }
+.todo-tile { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 10px 16px; border-radius: 12px; text-decoration: none; color: var(--text); border: 1px solid; }
+.todo-tile .n { flex: none; min-width: 40px; height: 40px; padding: 0 6px; border-radius: 20px; color: #fff; font-family: var(--mono); font-size: 18px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.todo-tile .t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.todo-tile .t .s { font-size: 13px; color: var(--text2); }
+.tag5 { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 5px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.btn.beige { background: #F9F5EC; border-color: #C9B48A; color: #5C4425; }
+.dashed { border: 1px dashed #A9B4D6; background: #F7F9FD; border-radius: 10px; }
+.panel-soft { background: #FBF7FA; }
+.mini-tabs { display: inline-flex; gap: 4px; }

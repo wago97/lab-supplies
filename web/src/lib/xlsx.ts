@@ -9,3 +9,12 @@ export async function downloadXlsx(filename: string, sheets: { name: string; row
   }
   XLSX.writeFile(wb, filename);
 }
+
+/** 목록 엑셀로 받기 + 받은 사실 기록 (확인 창 없음) */
+export async function exportList(kind: string, filename: string, sheets: { name: string; rows: (string | number | null)[][] }[]) {
+  await downloadXlsx(filename, sheets);
+  const rows = sheets.reduce((n, s) => n + Math.max(0, s.rows.length - 1), 0);
+  import('../api/client').then(({ api }) => api('export.log', { kind, file: filename, rows }).catch(() => {}));
+  return rows;
+}
+export const ymd = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '');

@@ -6,7 +6,7 @@ import { catNorm } from '../../../server/src/domain/catNorm';
 import { kstIso, kstDate } from '../../../server/src/util';
 import type { OrderItem } from '../../../server/src/types';
 
-const DB_KEY = 'ls_mockdb_v1';
+const DB_KEY = 'ls_mockdb_v3';
 const SESS_KEY = 'ls_mocksess';
 const QUOTA_KEY = 'ls_mockquota';
 
@@ -80,6 +80,42 @@ function demoData(db: MemoryDb) {
   inv('inv_2', { product_name: 'BamHI-HF', cat_no: 'R3136S', size: '10,000 units', category: 'Reagent', quantity: 1, storage_temp: '-20C', storage_place_id: 'plc_ab0', brand: 'NEB' });
   inv('inv_3', { product_name: 'DPBS, no calcium', cat_no: '14190144', size: '500 mL', category: 'buffer', quantity: 0, zero_since: kstDate(day(-3)), storage_temp: 'RT' });
   inv('inv_4', { product_name: 'Fetal Bovine Serum', cat_no: '16000044', size: '500 mL', category: 'Culture', quantity: 3, storage_temp: '-20C', storage_place_id: 'plc_ab0', site_id: 'site_20' });
+  // Page 3: 품목 번호 · 예상 입고일 · 최소 보유 수량 · 보관 관리 예시
+  db.update('order_items', 'itm_demo10', { item_no: `${kstDate(day(13)).slice(2, 4)}${kstDate(day(13)).slice(5, 7)}-2-01` });
+  db.update('order_items', 'itm_demo12', { item_no: `${kstDate(day(13)).slice(2, 4)}${kstDate(day(13)).slice(5, 7)}-2-02` });
+  db.update('order_items', 'itm_demo13', { item_no: `${kstDate(day(13)).slice(2, 4)}${kstDate(day(13)).slice(5, 7)}-2-03` });
+  db.update('order_items', 'itm_demo5', { expected_on: kstDate(day(-1)), lead_time: '1주' });
+  db.update('inventory_items', 'inv_1', { min_qty: 6 });
+  db.update('inventory_items', 'inv_3', { min_qty: 1 });
+  db.update('order_items', 'itm_demo10', { site_id: 'site_abion', ship_label: db.get('sites', 'site_abion')!.ship_label });
+  const tanks = db.all('storage_tanks');
+  const car = tanks.find((t) => t.building === '20' && t.name === 'CAR Tank')!;
+  const t4 = tanks.find((t) => t.building === '20' && t.name === 'Tank4')!;
+  const l81 = tanks.find((t) => t.building === '81' && t.name === 'L Tank')!;
+  const lot = (id: string, p: any, places: { tank_id: string; rack: number; box: number; positions: number[] }[], by: string, at: Date) => {
+    db.insert('cell_lots', { id, put_in_date: kstDate(at), stable: false, building: '20', created_by: by, ...p });
+    const log = db.insert('cell_logs', { id: `log_${id}`, request_id: '', created_at: kstIso(at), user_id: by, approved_by: 'u_officer', approved_at: kstIso(new Date(at.getTime() + 3600_000)), action: 'put_in', lot_id: id, name: p.name, passage: p.passage, selection_marker: p.selection_marker, host: p.host, insert_gene: p.insert_gene, donor: p.donor, note: p.note || '', places, count: places.reduce((n, x) => n + x.positions.length, 0) });
+    let k = 0;
+    for (const pl of places) for (const pos of pl.positions) db.insert('cell_vials', { id: `${id}_v${k++}`, lot_id: id, tank_id: pl.tank_id, rack: pl.rack, box: pl.box, position: pos, put_log_id: log.id, take_log_id: '' });
+  };
+  lot('lot_a549', { name: 'A549', passage: 'P12', selection_marker: '없음', host: 'Homo sapiens', insert_gene: '없음', donor: '해당 없음', maker: '홍길동', source: '분양 (KCLB · ATCC 등)' }, [{ tank_id: car.id, rack: 1, box: 2, positions: [11, 12, 13, 14, 15] }], 'u_hong', day(-13));
+  lot('lot_293t', { name: '293T', passage: 'P8', selection_marker: '없음', host: 'Homo sapiens', insert_gene: '없음', donor: '해당 없음', maker: '윤세나', source: '분양 (KCLB · ATCC 등)' }, [{ tank_id: car.id, rack: 1, box: 2, positions: [21, 22, 23, 24] }], 'u_yoon', day(-20));
+  lot('lot_cho', { name: 'CHO-K1 hPD-1 (3rd sorted)', passage: 'P6', selection_marker: 'Puromycin', host: 'Cricetulus griseus', insert_gene: 'hPD-1', donor: 'Homo sapiens', maker: '정하나', stable: true, note: 'sorting 3회', source: '자체 제작' }, [{ tank_id: car.id, rack: 1, box: 2, positions: [31, 32, 33, 34, 35, 36] }, { tank_id: car.id, rack: 1, box: 3, positions: [1, 2, 3, 4] }], 'u_jung', day(-45));
+  lot('lot_hela', { name: 'HeLa', passage: 'P10', selection_marker: '없음', host: 'Homo sapiens', insert_gene: '없음', donor: '해당 없음', maker: '박서연', source: '분양 (KCLB · ATCC 등)' }, [{ tank_id: t4.id, rack: 6, box: 35, positions: [1, 2, 3] }], 'u_park', day(-30));
+  lot('lot_raji', { name: 'Raji', passage: 'P9', selection_marker: '없음', host: 'Homo sapiens', insert_gene: '없음', donor: '해당 없음', maker: '김철수', building: '81', source: '구매' }, [{ tank_id: l81.id, rack: 2, box: 1, positions: [6] }], 'u_kim', day(-60));
+  db.insert('storage_requests', { id: 'srq_demo1', target: 'cell', action: 'put_in', status: 'pending', requester_id: 'u_jung', requested_at: kstIso(day(-1)), payload: { date: kstDate(day(-1)), name: 'CHO-K1 hPD-1 (4th sorted)', passage: 'P7', selection_marker: 'Puromycin', host: 'Cricetulus griseus', insert_gene: 'hPD-1', donor: 'Homo sapiens', note: '', stable: true, maker: '정하나', source: '자체 제작', building: '20' }, places: [{ tank_id: car.id, rack: 1, box: 2, positions: [41, 42, 43, 44] }], quantity: 4 });
+  db.insert('storage_requests', { id: 'srq_demo2', target: 'cell', action: 'take_out', status: 'pending', requester_id: 'u_hong', requested_at: kstIso(day(-2)), payload: { note: '해동해서 실험에 사용' }, lot_id: 'lot_a549', vial_ids: ['lot_a549_v4'], places: [{ tank_id: car.id, rack: 1, box: 2, positions: [15] }], quantity: 1 });
+  db.insert('storage_requests', { id: 'srq_demo3', target: 'cell', action: 'put_in', status: 'rejected', requester_id: 'u_hong', requested_at: kstIso(day(-5)), payload: { date: kstDate(day(-5)), name: 'Jurkat', passage: 'P11', selection_marker: '없음', host: 'Homo sapiens', insert_gene: '없음', donor: '', note: '', stable: false, maker: '홍길동', source: '구매', building: '20' }, places: [{ tank_id: tanks[0].id, rack: 2, box: 4, positions: [11, 12, 13] }], quantity: 3, decided_by: 'u_officer', decided_at: kstIso(day(-4)), reject_reason: '81동 보관 대상 세포입니다. 81동 탱크로 다시 신청해 주세요.' });
+  const eco = (id: string, p: any, at: Date) => {
+    db.insert('ecoli_stocks', { id, date: kstDate(at), migrated_kind: '', note: '', created_by: '', ...p });
+    db.insert('ecoli_logs', { id: `elog_${id}`, stock_id: id, request_id: '', action: 'migrated', created_at: kstIso(at), user_id: '', approved_by: '', approved_at: kstIso(at), name: p.name, host: p.host, insert_gene: p.insert_gene, donor: p.donor, selection_marker: p.selection_marker, site_id: p.site_id, place_detail: p.place_detail, quantity: p.quantity, note: '엑셀 이관' });
+  };
+  eco('eco_1', { name: 'pcDNA3.1', host: 'Escherichia coli DH5α', insert_gene: '없음', donor: '해당 없음', selection_marker: 'Ampicillin', site_id: 'site_81', place_detail: '밖 Deepfreezer', quantity: 1, maker: '공지윤', migrated_kind: '졸업' }, day(-26));
+  eco('eco_2', { name: 'Omomyc76-3_BL21', host: 'Escherichia coli BL21(DE3)', insert_gene: 'Omomyc76', donor: 'E.coli', selection_marker: 'Kanamycin', site_id: 'site_20', place_detail: '423호 딥프리저', quantity: 5, maker: '박서연', maker_user_id: 'u_park' }, day(-150));
+  eco('eco_3', { name: '1A3 Fc tagged HDP vector', host: 'Escherichia coli DH5α', insert_gene: '1A3 Fc tagged', donor: 'Homo sapiens', selection_marker: 'Kanamycin', site_id: 'site_abion', place_detail: '학생 딥프리저 / 2층 / 3행 4열 / 4번째 box', quantity: 1, maker: '홍길동', maker_user_id: 'u_hong', created_by: 'u_hong' }, day(-20));
+  db.insert('storage_requests', { id: 'srq_demo4', target: 'ecoli', action: 'take_out', status: 'pending', requester_id: 'u_park', requested_at: kstIso(day(-1)), payload: { note: 'plasmid prep' }, stock_id: 'eco_2', quantity: 2 });
+  db.insert('approval_delegates', { id: 'dlg_demo', approver_id: 'u_kim', delegate_id: 'u_park', starts_on: kstDate(day(-2)), ends_on: kstDate(day(5)), note: '학회 출장', created_by: 'u_kim', created_at: kstIso(day(-4)), revoked_at: '' });
+
   db.insert('inbox', { id: 'ibx_1', user_id: 'u_hong', kind: 'revise', title: '주문 요청에 수정 요청이 왔습니다', body: 'Alexa Fluor® 488 Anti-p21 antibody [EPR362] (ab282187) × 1 — Cat# 확인 필요', item_id: 'itm_demo9', created_at: kstIso(now), read: false });
 }
 

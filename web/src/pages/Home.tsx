@@ -7,9 +7,13 @@ import { useCurrentRound } from '../components/AppShell';
 import { Kind, StatusChip } from '../components/Chips';
 import { Icon } from '../components/Icons';
 import { useItemDrawer } from '../components/ItemDrawer';
+import { useToast } from '../components/Toast';
 import { dateKo, mmdd, relTime } from '../lib/format';
 import type { InboxRow, OrderItem } from '../../../server/src/types';
 import { IN_PROGRESS } from '../../../server/src/domain/transitions';
+import { TodoCard } from '../components/TodoCard';
+import { exportList, ymd } from '../lib/xlsx';
+import { STATUS } from '../lib/format';
 
 const INBOX_CHIP: Record<string, OrderItem['status']> = {
   revise: 'revision_requested', forward: 'revision_requested', admin_revise: 'revision_requested', approve: 'quote_wait', reject: 'rejected',
@@ -49,6 +53,7 @@ export function Home() {
   const { me, name, teamName, siteName } = useSession();
   const cur = useCurrentRound();
   const openDrawer = useItemDrawer();
+  const toast = useToast();
   const [tab, setTab] = useState<'round' | 'progress' | 'past'>('round');
   const items = useQuery({ queryKey: ['myItems'], queryFn: () => api<{ items: OrderItem[] }>('myItems') });
   const inbox = useQuery({ queryKey: ['inbox'], queryFn: () => api<{ items: InboxRow[]; unread: number }>('inbox') });
@@ -79,9 +84,11 @@ export function Home() {
         </div>
         <div className="row">
           {cart.length > 0 && <Link to="/order" className="btn outline">담아 둔 품목 {cart.length}건 이어서 담기</Link>}
+          {cart.length === 0 && <Link to="/order" className="btn outline">이전 주문 다시 담기</Link>}
           <Link to="/order" className="btn primary"><Icon name="add" />새 주문 요청</Link>
         </div>
       </div>
+      <TodoCard />
       <div className="grid2">
         <section className="hero">
           <div className="row small" style={{ color: '#C7CFEA' }}><span style={{ width: 8, height: 8, borderRadius: 4, background: '#C9B48A' }} />진행 중인 주문 차수</div>
@@ -119,10 +126,21 @@ export function Home() {
       <section className="card clip">
         <div className="card-head">
           <h2>내 주문 요청</h2>
-          <div className="seg" role="tablist" aria-label="기간">
-            {([['round', '이번 차수'], ['progress', '진행 중 전체'], ['past', '지난 주문']] as const).map(([k, l]) => (
-              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}</button>
-            ))}
+          <div className="row">
+            <div className="seg" role="tablist" aria-label="기간">
+              {([['round', '이번 차수'], ['progress', '진행 중 전체'], ['past', '지난 주문']] as const).map(([k, l]) => (
+                <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}</button>
+              ))}
+            </div>
+            <button className="btn outline sm" title="지금 고른 기간의 내 주문 요청을 엑셀 파일로 받습니다" disabled={!rows.length}
+              onClick={() => exportList('my_orders', `내주문_${me.user.name}_${ymd()}.xlsx`, [{ name: '내 주문 요청', rows: [
+                ['요청일', '품목', 'Cat#', 'Brand', '용량', '수량', '구분', '사이트/팀', '상태', '진행', '업체', '단가', '금액', '주문일', '수령일'],
+                ...rows.map((it) => [it.requested_at.slice(0, 10), it.product_name, it.cat_no, it.brand, it.size, it.quantity, it.kind === 'common' ? '공용' : '개인',
+                  it.kind === 'common' ? siteName(it.site_id) : teamName(it.team_id), STATUS[it.status].label, progressText(it, name, teamName, siteName),
+                  it.vendor_name, it.unit_price, it.amount, it.ordered_at.slice(0, 10), it.received_at.slice(0, 10)]),
+              ] }]).then((n) => toast(`내주문_${me.user.name}_${ymd()}.xlsx · ${n}줄을 받았습니다`))}>
+              <Icon name="download" />엑셀로 받기
+            </button>
           </div>
         </div>
         <div className="tbl-wrap">

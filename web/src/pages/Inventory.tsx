@@ -1,19 +1,28 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useAct, useSession } from '../lib/session';
 import { useConfirm } from '../components/Confirm';
 import { Tag, TempChip } from '../components/Chips';
-import { mmdd, relTime, TEMP, TEMP_OPTIONS } from '../lib/format';
+import { dateKo, mmdd, relTime, TEMP, TEMP_OPTIONS, todayKst } from '../lib/format';
+import { Icon } from '../components/Icons';
+import { useToast } from '../components/Toast';
+import { exportList, ymd } from '../lib/xlsx';
 import type { InventoryItem, InventoryUsage, Temp } from '../../../server/src/types';
 import { isAdminish } from '../../../server/src/domain/scope';
 
-type Data = { items: InventoryItem[]; myUsages: InventoryUsage[]; frequent: string[] };
+type Data = { items: InventoryItem[]; myUsages: InventoryUsage[]; frequent: string[]; onOrder: Record<string, any>; lastAudit: Record<string, { at: string; user_id: string; checked_count: number; changed_count: number }> };
 
 export function Inventory() {
   const { siteId } = useParams();
+  const [params] = useSearchParams();
+  const { me } = useSession();
   const q = useQuery({ queryKey: ['inventory'], queryFn: () => api<Data>('inventory') });
+  if (!siteId && params.get('need') === '1') {
+    const mine = me.scope.managerSiteIds[0] || me.scope.headSiteIds[0] || me.user.work_site_id || me.sites[0]?.id;
+    if (mine) return <Navigate to={`/inventory/${mine}?need=1`} replace />;
+  }
   return siteId ? <SiteInventory siteId={siteId} data={q.data} loading={q.isLoading} /> : <SitePicker data={q.data} />;
 }
 
@@ -68,131 +77,246 @@ function SitePicker({ data }: { data?: Data }) {
   );
 }
 
+type OnOrder = { qty: number; pending: number; ordered: number; expected_on: string; lines: { round_id: string; requester_id: string; vendor_name: string; status: string; quantity: number; expected_on: string }[] };
+const needsOrder = (r: InventoryItem) => r.quantity <= 0 || (r.min_qty !== null && r.quantity <= r.min_qty);
+const TEMP_WORDS: Record<string, string> = { RT: '실온 rt 상온', '4C': '4도 냉장 4c 4℃', '-20C': '-20 영하20 냉동 −20℃', '-80C': '-80 영하80 초저온 deep −80℃', '': '모름 미지정' };
+
 function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data; loading: boolean }) {
   const { me, name, siteName } = useSession();
   const act = useAct();
   const confirm = useConfirm();
+  const toast = useToast();
   const nav = useNavigate();
+  const [params] = useSearchParams();
   const site = me.sites.find((s) => s.id === siteId);
   const s = me.scope;
-  const canManage = isAdminish(s) || s.managerSiteIds.includes(siteId) || s.headSiteIds.includes(siteId);
-  const [cat, setCat] = useState<string>('');
-  const [term, setTerm] = useState('');
+  const canManage = isAdminish(s) || s.managerSiteIds.includes(siteId) || s.headSiteIds.includes(siteId) || (s.leadTeamIds.length > 0 && me.user.work_site_id === siteId);
+  const [cat, setCat] = useState<string>(params.get('need') === '1' ? '__need' : '');
+  const [term, setTerm] = useState(params.get('q') || '');
   const [amt, setAmt] = useState<Record<string, string>>({});
   const [edit, setEdit] = useState<InventoryItem | null>(null);
   const [adding, setAdding] = useState(false);
+  const [audit, setAudit] = useState(false);
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const [banner, setBanner] = useState<{ file: string; n: number } | null>(null);
   const rows = (data?.items || []).filter((r) => r.site_id === siteId);
-  const freq = new Set((data?.frequent || []).filter((k) => k.startsWith(`${siteId}|`)).map((k) => k.split('|')[1]));
+  const onOrder = (r: InventoryItem): OnOrder | undefined => (r.cat_no_norm ? data?.onOrder?.[`${siteId}|${r.cat_no_norm}`] : undefined);
+  const freqCount = useMemo(() => {
+    const m: Record<string, number> = {};
+    (data?.frequent || []).filter((k) => k.startsWith(`${siteId}|`)).forEach((k) => (m[k.split('|')[1]] = 1));
+    return m;
+  }, [data, siteId]);
+  const isFreq = (r: InventoryItem) => !!freqCount[r.cat_no_norm];
+  const usedByMe = (r: InventoryItem) => (data?.myUsages || []).filter((u) => u.inventory_item_id === r.id && !u.undone_at).reduce((n, u) => n + u.quantity, 0);
   const cats = useMemo(() => {
     const m = new Map<string, number>();
     rows.forEach((r) => m.set(r.category || '미분류', (m.get(r.category || '미분류') || 0) + 1));
     return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [rows]);
   const t = term.trim().toLowerCase();
-  const shown = rows
-    .filter((r) => !cat || (cat === '__freq' ? freq.has(r.cat_no_norm) : (r.category || '미분류') === cat))
-    .filter((r) => !t || `${r.product_name} ${r.cat_no} ${r.brand} ${placeText(me, r)} ${TEMP[r.storage_temp]?.long}`.toLowerCase().includes(t))
-    .sort((a, b) => a.product_name.localeCompare(b.product_name));
+  const match = (r: InventoryItem) => !t || `${r.product_name} ${r.cat_no} ${r.brand} ${r.size} ${placeText(me, r)} ${TEMP_WORDS[r.storage_temp] || ''} ${isFreq(r) ? '자주 주문' : ''}`.toLowerCase().includes(t);
+  const inCat = (r: InventoryItem) => !cat || (cat === '__freq' ? isFreq(r) : cat === '__need' ? needsOrder(r) : (r.category || '미분류') === cat);
+  let shown = rows.filter(inCat).filter(match);
+  shown = audit
+    ? shown.sort((a, b) => placeText(me, a).localeCompare(placeText(me, b), 'ko') || a.product_name.localeCompare(b.product_name, 'ko'))
+    : shown.sort((a, b) => a.product_name.localeCompare(b.product_name));
   const myUsages = (data?.myUsages || []).filter((u) => rows.some((r) => r.id === u.inventory_item_id));
+  const catLabel = cat === '' ? '전체' : cat === '__freq' ? `자주 주문 (${me.settings.freq_window_months}개월 ${me.settings.freq_min_orders}회 이상)` : cat === '__need' ? '주문이 필요한 품목' : cat;
+  const last = data?.lastAudit?.[siteId];
+  // 재고 실사
+  const changed = rows.filter((r) => counts[r.id] !== undefined && counts[r.id] !== '' && Number(counts[r.id]) !== r.quantity);
+  const badCounts = rows.filter((r) => counts[r.id] !== undefined && counts[r.id] !== '' && !(Number(counts[r.id]) >= 0));
 
+  const suggest = (r: InventoryItem) => Math.max(1, (r.min_qty ?? 0) - r.quantity + (r.quantity > 0 ? 1 : 0));
+  const orderFrom = (r: InventoryItem) => nav(`/order?from=${r.id}&qty=${suggest(r)}`);
   const use = (r: InventoryItem) =>
     confirm({
       title: '소모 처리할까요?',
-      lines: [r.product_name, `${siteName(siteId)} · ${placeText(me, r)}`],
-      qty: { label: '소모 수량', initial: Math.min(r.quantity, Number(amt[r.id] || 1) || 1), min: 1, max: r.quantity, after: (n) => `재고 ${r.quantity} → ${r.quantity - n}` },
+      lines: [r.product_name, `${siteName(siteId)} · ${placeText(me, r)}`, `처리자 ${me.user.name} · ${dateKo(todayKst(), false)}`],
+      qty: {
+        label: '소모 수량', initial: Math.min(r.quantity, Number(amt[r.id] || 1) || 1), min: 1, max: r.quantity,
+        after: (n) => {
+          const left = r.quantity - n;
+          return `재고 ${r.quantity}개 → ${left}개${left === 0 ? ' · 목록에는 0으로 남고 ‘주문 신청’ 버튼이 나타납니다' : r.min_qty !== null && left <= r.min_qty && r.quantity > r.min_qty ? ` · 최소 보유 권장 수량(${r.min_qty}) 이하가 되어 ‘주문 신청’ 버튼이 나타납니다` : ''}`;
+        },
+      },
       run: (res) => act('inventory.use', { id: r.id, qty: res.qty }, '소모 처리했습니다').then(() => setAmt({ ...amt, [r.id]: '1' })),
     });
   const undo = (u: InventoryUsage) => {
     const r = rows.find((x) => x.id === u.inventory_item_id);
     confirm({
-      title: '내 소모 처리를 되돌릴까요?',
-      lines: [r?.product_name || '', `소모 ${u.quantity}개 취소 · 재고 ${r?.quantity} → ${(r?.quantity || 0) + u.quantity}`],
+      title: '소모 처리를 되돌릴까요?',
+      lines: [r?.product_name || '', `${u.quantity}개 소모 · ${relTime(u.used_at)}`, `재고가 ${r?.quantity}개 → ${(r?.quantity || 0) + u.quantity}개로 돌아갑니다.`],
       run: () => act('inventory.undoUse', { usageId: u.id }, '되돌렸습니다'),
     });
+  };
+  const saveAudit = () =>
+    confirm({
+      title: '재고 실사를 저장할까요?',
+      lines: [
+        `${siteName(siteId)} · ${dateKo(todayKst(), false)} · 실사 ${me.user.name}`,
+        `수량이 바뀌는 줄 ${changed.length}개`,
+        ...changed.slice(0, 6).map((r) => `· ${r.product_name}  ${r.quantity} → ${counts[r.id]} (${Number(counts[r.id]) - r.quantity > 0 ? '+' : ''}${Number(counts[r.id]) - r.quantity})`),
+        ...(changed.length > 6 ? [`· 외 ${changed.length - 6}줄`] : []),
+        `나머지 ${rows.length - changed.length}줄은 수량 그대로 ‘확인함’으로 기록됩니다.`,
+      ],
+      run: () => act('inventory.audit', { site_id: siteId, lines: changed.map((r) => ({ id: r.id, qty: Number(counts[r.id]) })), checked_ids: rows.map((r) => r.id) }, `재고 실사를 저장했습니다 · ${rows.length}줄 확인, ${changed.length}줄 조정`).then(() => { setAudit(false); setCounts({}); }),
+    });
+  const cancelAudit = () => {
+    if (!changed.length) { setAudit(false); setCounts({}); return; }
+    confirm({ title: '재고 실사를 취소할까요?', lines: [`적어 둔 ${changed.length}줄의 실제 수량이 사라집니다.`, '재고 수량은 바뀌지 않습니다.'], run: async () => { setAudit(false); setCounts({}); } });
+  };
+  const exportRows = () => {
+    const file = `재고_${siteName(siteId)}_${ymd()}.xlsx`;
+    exportList('inventory', file, [{ name: siteName(siteId), rows: [
+      ['Product name', 'Brand', 'Cat#', '용량', '분류', '실험', '수량', '최소 보유 권장 수량', '보관 온도', '보관 장소', '주문 중'],
+      ...shown.map((r) => [r.product_name, r.brand, r.cat_no, r.size, r.category || '미분류', r.exp_category, r.quantity, r.min_qty, TEMP[r.storage_temp]?.long || '', placeText(me, r), onOrder(r) ? `${onOrder(r)!.qty}개` : '']),
+    ] }]).then((n) => setBanner({ file, n }));
   };
 
   return (
     <>
+      <div className="row between">
+        <button className="btn outline sm" onClick={() => nav('/inventory')}>← 사이트 선택</button>
+        <div className="seg" aria-label="사이트 바꾸기" style={{ background: '#EAE6DC' }}>{me.sites.filter((x) => x.active).map((x) => <button key={x.id} aria-selected={x.id === siteId} onClick={() => nav(`/inventory/${x.id}`)}>{x.name}</button>)}</div>
+      </div>
       <div className="page-head">
         <div>
-          <button className="link-btn small" onClick={() => nav('/inventory')}>← 사이트 선택</button>
           <h1>{site?.name} 재고</h1>
           <p>공용물품 관리자 {site?.manager_user_id ? name(site.manager_user_id) : '지정 필요'} · 물품을 쓰면 쓴 수량을 적고 ‘소모’를 눌러 주세요.</p>
-        </div>
-        <div className="row">
-          <div className="seg">{me.sites.filter((x) => x.active).map((x) => <button key={x.id} aria-selected={x.id === siteId} onClick={() => nav(`/inventory/${x.id}`)}>{x.name}</button>)}</div>
-          {canManage && <button className="btn outline sm" onClick={() => setAdding(true)}>재고 직접 추가</button>}
+          <p className="small" style={{ margin: 0 }}>{last ? `마지막 재고 실사 ${mmdd(last.at)} · ${name(last.user_id)} (${last.checked_count}줄 확인 · ${last.changed_count}줄 조정)` : '재고 실사 기록 없음'}</p>
         </div>
       </div>
-      <section className="card pad col" style={{ gap: 12 }}>
-        <label className="field" style={{ maxWidth: 520 }}><span className="lbl">이 사이트 재고 검색</span><input className="input" placeholder="품목명 · Cat# · Brand · 보관 장소 · 보관 온도" value={term} onChange={(e) => setTerm(e.target.value)} /></label>
-        <div className="col" style={{ gap: 6 }}>
-          <span className="lbl small bold">물품 분류</span>
-          <div className="pills">
-            <button className="pill" aria-pressed={cat === ''} onClick={() => setCat('')}>전체<span className="n">{rows.length}</span></button>
-            <button className="pill" aria-pressed={cat === '__freq'} onClick={() => setCat('__freq')} style={cat === '__freq' ? undefined : { borderColor: '#C9B48A', color: '#5C4425' }}>자주 주문<span className="n">{rows.filter((r) => freq.has(r.cat_no_norm)).length}</span></button>
-            {cats.map(([c, n]) => <button key={c} className="pill" aria-pressed={cat === c} onClick={() => setCat(c)}>{c}<span className="n">{n}</span></button>)}
+      <div className="row">
+        <input className="input grow" style={{ maxWidth: 520, height: 48 }} aria-label="이 사이트 재고 검색" placeholder="품목명 · Cat# · Brand · 보관 장소 · 보관 온도" value={term} onChange={(e) => setTerm(e.target.value)} />
+        <div className="grow" />
+        <button className="btn outline" onClick={exportRows} disabled={!shown.length}><Icon name="download" />엑셀로 받기</button>
+        {canManage && !audit && <button className="btn beige" onClick={() => { setAudit(true); setCat(''); }}><Icon name="check" />재고 실사</button>}
+        {canManage && !audit && <button className="btn outline" onClick={() => setAdding(true)}>재고 직접 추가</button>}
+      </div>
+      {banner && (
+        <div className="ok row between" style={{ background: '#F2FAF5', border: '1px solid #BFDCCB' }}>
+          <span><b className="mono">{banner.file}</b> 지금 보이는 {banner.n}줄({catLabel}{t ? ` · “${term}” 검색` : ''})을 받았습니다. <span className="muted small">열: Product name · Brand · Cat# · 용량 · 분류 · 실험 · 수량 · 최소 보유 권장 수량 · 보관 온도 · 보관 장소 · 주문 중 여부</span></span>
+          <button className="btn ghost sm" onClick={() => setBanner(null)}>닫기</button>
+        </div>
+      )}
+      {audit && (
+        <section className="row between" style={{ border: '2px solid #8B6F4E', background: '#FDF9EF', borderRadius: 14, padding: '14px 18px' }}>
+          <div className="col" style={{ gap: 2, maxWidth: 820 }}>
+            <b style={{ fontSize: 17, color: '#5C4425' }}>재고 실사 중 · {site?.name}</b>
+            <span className="small">보관 장소 순서로 줄을 세웠습니다. 실제로 센 수량을 ‘실제 수량’에 적으세요. 다른 줄은 그대로 두면 됩니다. 실사하는 동안 이 화면에서는 소모 처리 · 주문 신청을 하지 않습니다.</span>
+            <b className="small">{rows.length}줄 중 {changed.length}줄 변경{badCounts.length ? ` · 숫자가 아닌 줄 ${badCounts.length}개를 먼저 고쳐 주세요` : ''}</b>
           </div>
-          <span className="small muted">자주 주문: 최근 {me.settings.freq_window_months}개월 동안 이 사이트로 {me.settings.freq_min_orders}번 이상 주문한 품목이 자동으로 들어옵니다. 분류는 주문할 때 고른 Product group을 그대로 씁니다.</span>
+          <span className="row"><button className="btn ghost" onClick={cancelAudit}>실사 취소</button><button className="btn primary" disabled={!!badCounts.length} onClick={saveAudit}>실사 저장</button></span>
+        </section>
+      )}
+      <div className="split">
+        <aside className="card pad col" style={{ gap: 6, flex: '1 1 220px', maxWidth: 280, alignSelf: 'flex-start' }}>
+          <h3>물품 분류</h3>
+          <button className="pill" style={{ justifyContent: 'space-between', borderRadius: 10, minHeight: 44 }} aria-pressed={cat === ''} onClick={() => setCat('')}>전체<span className="n mono">{rows.filter(match).length}</span></button>
+          <button className="pill" style={{ justifyContent: 'space-between', borderRadius: 10, minHeight: 44, ...(cat === '__freq' ? { background: '#6B5233', borderColor: '#6B5233', color: '#fff' } : { background: '#F9F5EC', borderColor: '#E6D9BC', color: '#5C4425' }) }} aria-pressed={cat === '__freq'} onClick={() => setCat('__freq')}>⟳ 자주 주문<span className="n mono">{rows.filter(isFreq).filter(match).length}</span></button>
+          <span className="small" style={{ color: '#5C4425' }}>최근 {me.settings.freq_window_months}개월 동안 {me.settings.freq_min_orders}번 이상 주문한 품목이 자동으로 들어옵니다. 아래 분류와 겹쳐서 표시됩니다.</span>
+          <button className="pill" style={{ justifyContent: 'space-between', borderRadius: 10, minHeight: 44 }} aria-pressed={cat === '__need'} onClick={() => setCat('__need')}>⚠ 주문이 필요한 품목<span className="n mono">{rows.filter(needsOrder).filter(match).length}</span></button>
+          <span className="small muted">재고가 0이거나 최소 보유 권장 수량 이하인 품목입니다. 줄의 ‘주문 신청’을 누르면 주문 요청이 그 품목으로 채워져 열립니다. 누가 이미 신청했으면 ‘주문 중’ 표시가 붙고 버튼이 ‘추가 주문’으로 바뀝니다.</span>
+          <hr style={{ border: 0, borderTop: '1px solid #ECE8DE', width: '100%' }} />
+          {cats.map(([c]) => <button key={c} className="pill" style={{ justifyContent: 'space-between', borderRadius: 10, minHeight: 44 }} aria-pressed={cat === c} onClick={() => setCat(c)}>{c}<span className="n mono">{rows.filter((r) => (r.category || '미분류') === c).filter(match).length}</span></button>)}
+          <span className="small muted">분류는 주문할 때 고른 Product group을 그대로 씁니다. 입고하면 자동으로 분류됩니다.</span>
+        </aside>
+        <section className="card clip a">
+          <div className="card-head">
+            <h2>{catLabel} · {shown.length}개 품목{t ? ` · “${term}” 검색` : ''}</h2>
+            {(cat || t) && <button className="btn ghost sm" onClick={() => { setCat(''); setTerm(''); }}>필터 지우기</button>}
+          </div>
+          <div className="tbl-wrap">
+            <table className="tbl" style={{ minWidth: 880 }}>
+              <thead><tr><th>Product name · Brand</th><th>Cat#</th><th>용량(규격)</th><th>분류 · 실험</th><th className="right">수량</th><th>보관 온도</th><th>보관 장소</th><th>{audit ? '실제 수량' : '소모 · 주문'}</th></tr></thead>
+              <tbody>
+                {shown.map((r) => {
+                  const zero = r.quantity <= 0, low = !zero && r.min_qty !== null && r.quantity <= r.min_qty;
+                  const oo = onOrder(r);
+                  const mine = usedByMe(r);
+                  const recentIn = r.last_received_at && r.last_received_at.slice(0, 10) >= new Date(Date.now() - 3 * 86400_000).toISOString().slice(0, 10);
+                  const cv = counts[r.id];
+                  const isChanged = cv !== undefined && cv !== '' && Number(cv) !== r.quantity;
+                  const isBad = cv !== undefined && cv !== '' && !(Number(cv) >= 0);
+                  return (
+                    <tr key={r.id} style={audit && isChanged ? { background: '#FFF8E6' } : recentIn ? { background: '#F2FAF5' } : undefined}>
+                      <td style={{ maxWidth: 340 }}>
+                        <span className="name">{r.product_name}</span>{' '}
+                        <span className="row" style={{ gap: 4, display: 'inline-flex' }}>
+                          {isFreq(r) && <span className="tag5" style={{ background: '#F3EEE3', color: '#5C4425' }}>자주 주문</span>}
+                          {mine > 0 && <span className="tag5" style={{ background: '#E7ECF7', color: '#001871' }}>내가 소모 −{mine}</span>}
+                          {recentIn && <span className="tag5" style={{ background: '#DDF1E5', color: '#145C36' }}>최근 입고 {mmdd(r.last_received_at)}</span>}
+                          {zero && <span className="tag5" style={{ background: '#FBE3E0', color: '#9E1F17' }}>재고 0{r.zero_since ? ` · ${mmdd(r.zero_since)}부터` : ''}</span>}
+                          {low && <span className="tag5" style={{ background: '#FFF1D6', color: '#7A4D00' }}>권장 수량 이하 · 최소 {r.min_qty}</span>}
+                          {oo && <span className="tag5" title={oo.lines.map((l) => `${me.rounds.find((x) => x.id === l.round_id)?.name || '다음 차수'} · ${name(l.requester_id)} 신청 · ${l.status === 'ordered' ? `${l.vendor_name} 주문 · 입고 대기` : '승인 · 견적 진행 중'}`).join('\n')}
+                            style={{ background: '#E7ECF7', border: '1px solid #B4C0E0', color: '#001871' }}><Icon name="truck" size={12} />&nbsp;{oo.ordered ? `주문 중 · ${oo.qty}개${oo.expected_on ? ` · 입고 예상 ${mmdd(oo.expected_on)}` : ''}` : `주문 중 · 승인 대기 ${oo.pending}개`}</span>}
+                        </span>
+                        <div className="sub">{r.brand || '—'}</div>
+                      </td>
+                      <td className="mono small">{r.cat_no}</td>
+                      <td>{r.size || <span className="muted">미입력</span>}</td>
+                      <td><span className="tag5" style={r.category ? { background: '#EEF2FA', color: '#1E2F66' } : { background: '#F1EEE6', color: '#5E5646' }}>{r.category || '미분류'}</span><div className="sub">{r.exp_category}</div></td>
+                      <td className="num" style={{ fontWeight: 700, color: zero ? '#9E1F17' : low ? '#7A4D00' : undefined }}>{r.quantity}{r.min_qty !== null && <div className="sub" style={{ fontSize: 11 }}>최소 {r.min_qty}</div>}</td>
+                      <td><TempChip temp={r.storage_temp} /></td>
+                      <td className="small">{placeText(me, r)}</td>
+                      <td className="nowrap">
+                        {audit ? (
+                          <div className="col" style={{ gap: 2 }}>
+                            <input className="input num" style={{ width: 72, height: 40, borderWidth: 2, borderColor: isBad ? '#C0392B' : isChanged ? '#C98500' : '#D5D0C3' }} aria-label={`${r.product_name} 실제 수량`}
+                              value={cv ?? r.quantity} onChange={(e) => setCounts({ ...counts, [r.id]: e.target.value })} />
+                            <span className="small" style={{ color: isBad ? '#C0392B' : isChanged ? '#7A4D00' : '#5E6273' }}>{isBad ? '숫자를 적어 주세요' : isChanged ? `${r.quantity} → ${cv} (${Number(cv) - r.quantity > 0 ? '+' : ''}${Number(cv) - r.quantity})` : '그대로'}</span>
+                          </div>
+                        ) : (
+                          <div className="col" style={{ gap: 6 }}>
+                            <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                              <input className="input sm num" style={{ width: 56 }} type="number" min={1} max={r.quantity} aria-label={`${r.product_name} 소모 수량`} value={amt[r.id] ?? (zero ? '0' : '1')} onChange={(e) => setAmt({ ...amt, [r.id]: e.target.value })} disabled={zero} />
+                              <button className="btn outline sm" disabled={zero} onClick={() => use(r)}>소모</button>
+                            </div>
+                            {needsOrder(r) && (
+                              <button className={`btn sm ${oo ? 'outline' : 'primary'}`} onClick={() => orderFrom(r)}
+                                title={`${oo ? `이미 주문 중입니다 (${oo.qty}개). 더 필요할 때만 누르세요. ` : ''}주문 요청 화면이 이 품목으로 채워져 열립니다 (공용 · ${siteName(siteId)} · 수량 ${suggest(r)})`}>
+                                + {oo ? '추가 주문' : '주문 신청'}
+                              </button>
+                            )}
+                            {canManage && <button className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => setEdit(r)}>수정</button>}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {loading && <div className="empty">불러오는 중…</div>}
+            {!loading && rows.length === 0 && <div className="empty"><b>아직 등록된 재고가 없습니다</b>이 사이트로 배송된 물품을 입고에서 수령 처리하면 여기에 자동으로 쌓입니다.</div>}
+            {!loading && rows.length > 0 && shown.length === 0 && <div className="empty"><b>조건에 맞는 재고가 없습니다</b>검색어를 줄이거나 다른 분류를 골라 보세요. 다른 사이트에 있을 수도 있습니다.</div>}
+          </div>
+        </section>
+      </div>
+      <section className="card clip" style={{ borderColor: '#B4C0E0' }}>
+        <div className="card-head" style={{ background: '#F7F9FD' }}><div className="col" style={{ gap: 2 }}><h2>내가 소모 처리한 내역</h2><span className="small muted">잘못 눌렀으면 되돌릴 수 있습니다. 내가 처리한 것만 되돌릴 수 있습니다. 다른 사람이 처리한 것은 공용물품 관리자나 동장에게 수량 조정을 요청하세요.</span></div></div>
+        <div className="card-body col" style={{ gap: 0 }}>
+          {myUsages.length === 0 && <span className="small muted">아직 없습니다.</span>}
+          {myUsages.map((u) => {
+            const r = rows.find((x) => x.id === u.inventory_item_id);
+            return (
+              <div key={u.id} className="list-row" style={{ alignItems: 'center', background: u.undone_at ? '#FAF8F3' : undefined }}>
+                <div className="grow"><b>{r?.product_name}</b><div className="small muted">{siteName(siteId)} · {r ? placeText(me, r) : ''} · {r?.cat_no}</div></div>
+                <span className="mono">−{u.quantity}개</span>
+                <span className="small muted">{relTime(u.used_at)} · {me.user.name}</span>
+                {u.undone_at ? <span className="chip sm" style={{ background: '#F1EEE6', color: '#5E5646' }}>되돌림 · 재고 복구</span> : <button className="btn ghost sm" onClick={() => undo(u)}>되돌리기</button>}
+              </div>
+            );
+          })}
         </div>
       </section>
-      <section className="card clip">
-        <div className="tbl-wrap">
-          <table className="tbl" style={{ minWidth: 1080 }}>
-            <thead><tr><th>Product name · Brand</th><th>Cat#</th><th>용량(규격)</th><th>분류 · 실험</th><th className="right">수량</th><th>보관 온도</th><th>보관 장소</th><th>소모</th></tr></thead>
-            <tbody>
-              {shown.map((r) => (
-                <tr key={r.id} style={r.quantity === 0 ? { color: '#5E6273' } : undefined}>
-                  <td style={{ maxWidth: 320 }}>
-                    <div className="name">{r.product_name}</div>
-                    <div className="sub">{r.brand}</div>
-                    <div className="row small" style={{ gap: 6, marginTop: 2 }}>
-                      {freq.has(r.cat_no_norm) && <Tag bg="#F3EEE3" fg="#5C4425">자주 주문</Tag>}
-                      {r.last_received_at && <span className="sub">최근 입고 {mmdd(r.last_received_at)}</span>}
-                      {r.quantity === 0 && <Tag bg="#FBE3E0" fg="#9E1F17">재고 0{r.zero_since ? ` · ${mmdd(r.zero_since)}부터` : ''}</Tag>}
-                    </div>
-                  </td>
-                  <td className="mono small">{r.cat_no}</td>
-                  <td>{r.size}</td>
-                  <td>{r.category}<div className="sub">{r.exp_category}</div></td>
-                  <td className="num" style={{ fontWeight: 600 }}>{r.quantity}</td>
-                  <td><TempChip temp={r.storage_temp} /></td>
-                  <td>{placeText(me, r)}</td>
-                  <td className="nowrap">
-                    <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                      <input className="input sm num" style={{ width: 64 }} type="number" min={1} max={r.quantity} aria-label={`${r.product_name} 소모 수량`} value={amt[r.id] ?? '1'} onChange={(e) => setAmt({ ...amt, [r.id]: e.target.value })} disabled={r.quantity === 0} />
-                      <button className="btn outline sm" disabled={r.quantity === 0} onClick={() => use(r)}>소모</button>
-                      {canManage && <button className="btn ghost sm" onClick={() => setEdit(r)}>수정</button>}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {loading && <div className="empty">불러오는 중…</div>}
-          {!loading && rows.length === 0 && <div className="empty"><b>아직 등록된 재고가 없습니다</b>이 사이트로 배송된 물품을 입고에서 수령 처리하면 여기에 자동으로 쌓입니다.</div>}
-          {!loading && rows.length > 0 && shown.length === 0 && <div className="empty"><b>조건에 맞는 재고가 없습니다</b>검색어를 줄이거나 다른 분류를 골라 보세요. 다른 사이트에 있을 수도 있습니다.</div>}
-        </div>
-      </section>
-      <section className="card pad col" style={{ gap: 6 }}>
-        <h2>내가 소모 처리한 내역</h2>
-        <span className="small muted">잘못 눌렀으면 되돌릴 수 있습니다. 내가 처리한 것만 되돌릴 수 있습니다. 다른 사람이 처리한 것은 공용물품 관리자나 동장에게 수량 조정을 요청하세요.</span>
-        {myUsages.length === 0 && <span className="small muted">아직 없습니다.</span>}
-        {myUsages.map((u) => {
-          const r = rows.find((x) => x.id === u.inventory_item_id);
-          return (
-            <div key={u.id} className="list-row" style={{ alignItems: 'center' }}>
-              <div className="grow"><b>{r?.product_name}</b><div className="small muted">{placeText(me, r!)} · {relTime(u.used_at)}</div></div>
-              <span className="mono">−{u.quantity}</span>
-              {u.undone_at ? <span className="small muted">되돌림 · 재고 복구</span> : <button className="btn ghost sm" onClick={() => undo(u)}>되돌리기</button>}
-            </div>
-          );
-        })}
-      </section>
+      <p className="small muted" style={{ margin: 0 }}><b>소모 처리</b>는 누구나 할 수 있고, 내가 한 소모 처리는 되돌릴 수 있습니다. 수량이 0이 되어도 품목은 목록에 남아 0으로 보이고, 0이 된 날짜가 함께 표시됩니다. 임의의 수량 조정과 보관 장소 · 보관 온도 수정은 공용물품 관리자 · 동장 · 팀장 · 행정담당자 · 사이트 관리자만 할 수 있습니다. ‘엑셀로 받기’는 누구나 쓸 수 있고, 지금 보이는 목록(분류 · 검색 반영)을 그대로 받습니다.</p>
       {edit && <EditDialog r={edit} onClose={() => setEdit(null)} />}
       {adding && <EditDialog siteId={siteId} onClose={() => setAdding(false)} />}
     </>
   );
+  void toast;
 }
 
 /** 관리 역할: 수량 조정 · 보관 장소 · 온도 수정, 또는 직접 추가 */

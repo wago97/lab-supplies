@@ -1,7 +1,7 @@
 // 확인 창: 결정 버튼은 이 창만 연다. 실제 적용은 '확인'에서만.
 // 처음 포커스는 취소 · Esc와 바깥 클릭은 아무것도 바꾸지 않고 닫기만 한다.
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type { EmailEvent } from '../../../server/src/types';
+import type { EmailEvent, ReasonScope } from '../../../server/src/types';
 import { api } from '../api/client';
 import { useSession } from '../lib/session';
 
@@ -16,12 +16,15 @@ export interface ConfirmOpts {
   confirmLabel?: string;
   wide?: boolean;
   /** 이메일 선택: 이벤트(기본값) + 받는 사람 미리보기 */
-  email?: { event: EmailEvent; preview: Record<string, unknown> };
-  reason?: { label: string; required?: boolean; placeholder?: string; initial?: string };
+  /** 이메일도 보내기 (기본 꺼짐): 받는 사람 미리보기 · 받는 사람 설명 */
+  email?: { event: EmailEvent; preview: Record<string, unknown>; to?: string };
+  reason?: { label: string; required?: boolean; placeholder?: string; initial?: string; quick?: ReasonScope };
   modes?: { value: string; label: string; desc: string; danger?: boolean }[];
   qty?: { label: string; initial: number; min: number; max: number; after?: (n: number) => string };
   date?: { label: string; initial: string };
   footNote?: string;
+  /** 붉은 안내 (예: 마지막 vial) */
+  warn?: string;
   run: (r: ConfirmResult) => Promise<unknown>;
 }
 
@@ -48,7 +51,8 @@ function ConfirmDialog({ opts, onClose }: { opts: ConfirmOpts; onClose: () => vo
   const [reason, setReason] = useState(opts.reason?.initial || '');
   const [qty, setQty] = useState(opts.qty?.initial ?? 0);
   const [date, setDate] = useState(opts.date?.initial || '');
-  const [email, setEmail] = useState<boolean>(opts.email ? !!me.settings.email_defaults[opts.email.event] : false);
+  // 이메일은 고를 때만: 매번 꺼진 상태로 시작
+  const [email, setEmail] = useState<boolean>(false);
   const [preview, setPreview] = useState<{ count: number; quota: number; emailCount?: number } | null>(null);
 
   useEffect(() => {
@@ -125,26 +129,29 @@ function ConfirmDialog({ opts, onClose }: { opts: ConfirmOpts; onClose: () => vo
           </label>
         )}
         {opts.reason && (
-          <label className="field">
-            <span className="lbl">{opts.reason.label}{opts.reason.required && <em> *</em>}</span>
-            <textarea className="textarea" value={reason} placeholder={opts.reason.placeholder} onChange={(e) => setReason(e.target.value)} style={{ minHeight: 72 }} />
-          </label>
+          <div className="field">
+            <label className="lbl" htmlFor="dlg-reason">{opts.reason.label}{opts.reason.required && <em> *</em>}</label>
+            {opts.reason.quick && <QuickReasons scope={opts.reason.quick} value={reason} onChange={setReason} />}
+            <textarea id="dlg-reason" className="textarea" value={reason} placeholder={opts.reason.placeholder} onChange={(e) => setReason(e.target.value)} style={{ minHeight: 72 }} />
+          </div>
         )}
         {opts.email && (
           <label className="email-opt check" style={{ alignItems: 'flex-start' }}>
             <input type="checkbox" checked={email} disabled={quotaShort || !preview || recipients === 0} onChange={(e) => setEmail(e.target.checked)} />
             <span>
-              <b>이메일로도 알리기</b>
+              <b>이메일도 보내기</b> <span className="muted small">받는 사람: {opts.email.to || (preview ? `${recipients}명` : '…')}</span>
               <br />
               <span className="small muted">
                 {!preview ? '받는 사람을 확인하는 중…'
-                  : recipients === 0 ? '이메일을 받을 사람이 없습니다. 앱 알림에만 남습니다.'
-                  : quotaShort ? `받는 사람 ${recipients}명 · 오늘 남은 한도 ${preview.quota}명이라 보낼 수 없습니다. 앱 알림에는 남습니다.`
-                  : `받는 사람 ${recipients}명 · 오늘 남은 한도 ${preview.quota}명. 끄면 앱 알림에만 남습니다.`}
+                  : recipients === 0 ? '이메일을 받을 사람이 없습니다. 사이트 안 알림(홈)에만 표시됩니다.'
+                  : quotaShort ? `받는 사람 ${recipients}명 · 오늘 남은 한도 ${preview.quota}명이라 보낼 수 없습니다. 사이트 안 알림(홈)에는 표시됩니다.`
+                  : email ? `확인을 누르면 이메일이 발송됩니다. (${recipients}명 · 오늘 남은 한도 ${preview.quota}명)`
+                  : '체크하지 않으면 이메일은 보내지 않습니다. 사이트 안 알림(홈)에는 표시됩니다.'}
               </span>
             </span>
           </label>
         )}
+        {opts.warn && <div className="err" role="alert">{opts.warn}</div>}
         {danger && <div className="irrev">되돌릴 수 없습니다.</div>}
         {error && <div className="err" role="alert">{error}</div>}
         <div className="foot">{opts.footNote || '확인을 눌러야 적용됩니다. 취소하면 아무것도 바뀌지 않습니다.'}</div>
@@ -156,5 +163,25 @@ function ConfirmDialog({ opts, onClose }: { opts: ConfirmOpts; onClose: () => vo
         </div>
       </div>
     </div>
+  );
+}
+
+/** 사유 빠른 문구: 누르면 사유 칸에 덧붙임 (같은 문구는 두 번 넣지 않음) */
+export function QuickReasons({ scope, value, onChange }: { scope: ReasonScope; value: string; onChange: (v: string) => void }) {
+  const { me } = useSession();
+  const list = me.quickReasons.filter((r) => r.scope === scope);
+  if (!list.length) return null;
+  return (
+    <span className="col" style={{ gap: 4 }}>
+      <span className="pills" style={{ gap: 6 }}>
+        {list.map((r) => (
+          <button key={r.id} type="button" className="pill" style={{ minHeight: 30, fontSize: 13 }}
+            onClick={(e) => { e.preventDefault(); if (!value.includes(r.label)) onChange(value.trim() ? `${value.trim()} ${r.label}` : r.label); }}>
+            {r.label}
+          </button>
+        ))}
+      </span>
+      <span className="small muted">누르면 사유 칸에 들어갑니다. 이어서 고쳐 쓸 수 있습니다.</span>
+    </span>
   );
 }

@@ -1,18 +1,35 @@
+// ⑤ 입고: 줄마다 수령 수량 · 덜 받았을 때 나머지 처리 · 예상 입고일과 지연
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useAct, useSession } from '../lib/session';
 import { useConfirm } from '../components/Confirm';
-import { Kind, Tag, TempChip } from '../components/Chips';
+import { Kind, StatusChip, Tag, TempChip } from '../components/Chips';
 import { Icon } from '../components/Icons';
 import { dateKo, ISSUE, mmdd, TEMP, todayKst } from '../lib/format';
 import type { InventoryItem, OrderItem } from '../../../server/src/types';
+import { isAdminish } from '../../../server/src/domain/scope';
+
+const dayDiff = (a: string, b: string) => Math.round((new Date(`${a}T00:00:00Z`).getTime() - new Date(`${b}T00:00:00Z`).getTime()) / 86400_000);
+
+function ShortChoice({ value, onChange, short }: { value: string; onChange: (v: string) => void; short: number }) {
+  return (
+    <div className="col" style={{ gap: 8 }}>
+      <b style={{ fontSize: 14 }}>주문 수량보다 {short}개 적게 받습니다. 나머지는 어떻게 할까요?</b>
+      <div className="choice">
+        <button type="button" className="common" aria-pressed={value === 'wait'} onClick={() => onChange('wait')}>나머지는 계속 입고 대기<span className="s">부분 입고로 남깁니다. 나머지가 오면 다시 수령합니다.</span></button>
+        <button type="button" className="common" aria-pressed={value === 'close'} onClick={() => onChange('close')}>이 수량으로 입고 완료<span className="s">나머지는 오지 않는 것으로 하고 이 주문을 끝냅니다.</span></button>
+      </div>
+    </div>
+  );
+}
 
 export function Receiving() {
   const { me, name, siteName, teamName } = useSession();
   const act = useAct();
   const confirm = useConfirm();
+  const [params] = useSearchParams();
   const q = useQuery({ queryKey: ['receiving'], queryFn: () => api<{ items: OrderItem[]; inventory: InventoryItem[] }>('receivingList') });
   const items = q.data?.items || [];
   const sites = Array.from(new Set(items.map((i) => i.site_id)));
@@ -20,35 +37,64 @@ export function Receiving() {
   const [vendor, setVendor] = useState('');
   const [who, setWho] = useState('');
   const [search, setSearch] = useState('');
+  const [delayedOnly, setDelayedOnly] = useState(params.get('delayed') === '1');
   const [sel, setSel] = useState<Set<string>>(new Set());
+  const [qty, setQty] = useState<Record<string, string>>({});
   const [menu, setMenu] = useState<string | null>(null);
+  const today = todayKst();
+  const remain = (it: OrderItem) => it.quantity - (it.received_qty || 0);
+  const delay = (it: OrderItem) => (it.status === 'ordered' && it.expected_on && it.expected_on < today ? dayDiff(today, it.expected_on) : 0);
   const term = search.trim().toLowerCase();
   const filt = (it: OrderItem) => (!site || it.site_id === site) && (!vendor || it.vendor_name === vendor) && (!who || it.requester_id === who) && (!term || `${it.product_name} ${it.cat_no} ${name(it.requester_id)}`.toLowerCase().includes(term));
-  const waiting = items.filter((i) => i.status === 'ordered').filter(filt).sort((a, b) => a.ordered_at.localeCompare(b.ordered_at));
-  const today = todayKst();
+  const waitingAll = items.filter((i) => i.status === 'ordered');
+  const delayedN = waitingAll.filter((i) => delay(i) > 0).length;
+  const waiting = waitingAll.filter(filt).filter((i) => !delayedOnly || delay(i) > 0).sort((a, b) => (a.expected_on || a.ordered_at).localeCompare(b.expected_on || b.ordered_at));
   const recent = items.filter((i) => i.status === 'received' || i.received_qty > 0).filter(filt).filter((i) => (i.received_at || '') >= new Date(Date.now() - 14 * 86400_000).toISOString().slice(0, 10)).sort((a, b) => b.received_at.localeCompare(a.received_at));
   const selected = waiting.filter((i) => sel.has(i.id));
   const invOf = (it: OrderItem) => q.data?.inventory.find((v) => v.id === it.inventory_item_id);
-  const remain = (it: OrderItem) => it.quantity - (it.received_qty || 0);
+  const qOf = (it: OrderItem) => { const v = Number(qty[it.id] ?? remain(it)); return Number.isFinite(v) ? v : 0; };
+  const qtyNote = (it: OrderItem) => {
+    const v = qOf(it), r = remain(it);
+    const base = it.received_qty ? `부분 입고 ${it.received_qty}/${it.quantity} · 남은 ${r}` : `주문 ${it.quantity}`;
+    if (v === r) return { text: base, off: !!it.received_qty };
+    return { text: v < r ? `${base} · ${r - v}개 덜 받음` : `${base} · ${v - r}개 더 받음`, off: true };
+  };
+  const filtersOn = !!(site || vendor || who || term || delayedOnly);
+  const tempLine = (it: OrderItem) => `보관 온도 ${TEMP[it.storage_temp]?.long || '모름'}${it.storage_temp === '4C' || it.storage_temp === '-20C' || it.storage_temp === '-80C' ? ' · 수령 후 바로 넣어 주세요' : ''}`;
+  const doneLine = `${recent.filter((i) => i.status === 'received').length ? `수령 완료 ${recent.filter((i) => i.status === 'received').length}건 · 재고에 추가됨` : ''}${waitingAll.some((i) => i.received_qty > 0) ? `${recent.length ? ' · ' : ''}부분 입고 ${waitingAll.filter((i) => i.received_qty > 0).length}건` : ''}`;
 
-  const receive = (xs: OrderItem[]) =>
+  const receiveOne = (it: OrderItem) => {
+    const v = qOf(it), r = remain(it);
+    let mode = 'wait';
     confirm({
-      title: xs.length > 1 ? `${xs.length}건을 물품 수령으로 처리할까요?` : '물품 수령으로 처리할까요?',
-      wide: xs.length > 5,
-      lines: xs.length === 1
-        ? [xs[0].product_name, `주문자 ${name(xs[0].requester_id)} · ${xs[0].kind === 'common' ? '공용' : '개인'}`, `수령 수량 ${remain(xs[0])}${xs[0].received_qty ? ` (이미 ${xs[0].received_qty} 수령)` : ' (주문 수량 전량)'}`, `보관 온도 ${TEMP[xs[0].storage_temp]?.long || '모름'}`, `수령일 ${dateKo(today, false)} · 수령자 ${me.user.name}`, `${siteName(xs[0].site_id)} 재고에 자동 추가 · 분류 ${xs[0].product_group || '없음'}`]
-        : [...xs.map((i) => `· ${i.product_name} × ${remain(i)} — ${siteName(i.site_id)} · ${name(i.requester_id)}`), `수령일 ${dateKo(today, false)} · 수령자 ${me.user.name} · 각 사이트 재고에 자동 추가`],
-      email: { event: 'received', preview: { event: 'received', ids: xs.map((i) => i.id) } },
-      run: (r) => act('receive.full', { ids: xs.map((i) => i.id), email: r.email }, `${xs.length}건 수령 처리했습니다`).then(() => setSel(new Set())),
+      title: '물품 수령으로 처리할까요?',
+      lines: [
+        it.product_name,
+        `주문자 ${name(it.requester_id)} · ${it.kind === 'common' ? '공용' : `개인 · ${teamName(it.team_id)}`}`,
+        `수령 수량 ${v} ${v === r && !it.received_qty ? '(주문 수량 전량)' : `(주문 ${it.quantity}${it.received_qty ? ` · 이미 받은 ${it.received_qty}` : ''}${v < r ? ` · ${r - v}개 덜 받음` : v > r ? ` · ${v - r}개 더 받음` : ''})`}`,
+        tempLine(it),
+        `수령일 ${dateKo(today, false)} · 수령자 ${me.user.name}`,
+        `${siteName(it.site_id)} 재고에 ${v}개 추가 · 분류 ${it.product_group || '미분류'}`,
+      ],
+      body: v < r ? <ShortChoiceHolder short={r - v} onChange={(m) => (mode = m)} /> : undefined,
+      email: { event: 'received', preview: { event: 'received', ids: [it.id] }, to: `주문자 ${name(it.requester_id)}` },
+      run: (res) => act('receive.lines', { lines: [{ id: it.id, qty: v, mode }], email: res.email }, '수령 처리했습니다').then(() => setQty((x) => { const n = { ...x }; delete n[it.id]; return n; })),
     });
-  const partial = (it: OrderItem) =>
+  };
+  const receiveMany = (xs: OrderItem[]) => {
+    const short = xs.filter((i) => qOf(i) < remain(i)).length;
     confirm({
-      title: '부분 수령으로 기록할까요?',
-      lines: [it.product_name, `주문 ${it.quantity} · 이미 수령 ${it.received_qty || 0}`, `${siteName(it.site_id)} 재고에 받은 수량만큼 추가`],
-      qty: { label: '이번에 받은 수량', initial: 1, min: 1, max: remain(it), after: (n) => `남은 수량 ${remain(it) - n}` },
-      email: { event: 'received', preview: { event: 'received', ids: [it.id] } },
-      run: (r) => act('receive.partial', { id: it.id, qty: r.qty, email: r.email }, '부분 수령을 기록했습니다'),
+      title: `선택한 ${xs.length}건을 수령 처리할까요?`,
+      wide: xs.length > 4,
+      lines: [
+        ...xs.map((i) => `${i.product_name} · ${qOf(i)}개 (주문 ${i.quantity}) · 보관 ${TEMP[i.storage_temp]?.label || '모름'} · 주문자 ${name(i.requester_id)}`),
+        `수령일 ${dateKo(today, false)} · 수령자 ${me.user.name}`,
+        `받은 수량만큼 각 사이트 재고에 자동 추가${short ? ` · 덜 받은 ${short}건은 부분 입고로 남음` : ''}`,
+      ],
+      email: { event: 'received', preview: { event: 'received', ids: xs.map((i) => i.id) }, to: `주문자 ${Array.from(new Set(xs.map((i) => name(i.requester_id)))).join(' · ')}` },
+      run: (res) => act('receive.lines', { lines: xs.map((i) => ({ id: i.id, qty: qOf(i), mode: 'wait' })), email: res.email }, `${xs.length}건 수령 처리했습니다`).then(() => { setSel(new Set()); setQty({}); }),
     });
+  };
   const issue = (it: OrderItem, flag: string) =>
     confirm({
       title: flag ? `‘${ISSUE[flag]}’로 표시할까요?` : '이슈 표시를 지울까요?',
@@ -56,11 +102,18 @@ export function Receiving() {
       reason: { label: '메모 · 선택' },
       run: (r) => act('receive.issue', { id: it.id, flag, note: r.reason }, '표시했습니다'),
     });
+  const setExpected = (it: OrderItem) =>
+    confirm({
+      title: '예상 입고일을 고칠까요?',
+      lines: [it.product_name, `${it.vendor_name} · ${dateKo(it.ordered_at, false)} 주문 · 납기 ${it.lead_time || '—'}`],
+      date: { label: '예상 입고일', initial: it.expected_on || today },
+      run: (r) => act('receive.setExpected', { id: it.id, date: r.date }, '예상 입고일을 고쳤습니다'),
+    });
   const undo = (it: OrderItem) => {
     const inv = invOf(it);
     confirm({
       title: '수령을 되돌릴까요?',
-      lines: [it.product_name, `수령 ${it.received_qty}개 취소 · 입고 대기로 돌아갑니다`, inv ? `${siteName(it.site_id)} 재고 ${inv.quantity} → ${Math.max(0, inv.quantity - it.received_qty)}` : ''],
+      lines: [it.product_name, `${siteName(it.site_id)} 재고에서 ${it.received_qty}개가 다시 빠지고 입고 대기로 돌아갑니다.`, inv ? `재고 ${inv.quantity} → ${Math.max(0, inv.quantity - it.received_qty)}` : ''],
       irreversible: true,
       run: () => act('receive.undo', { id: it.id }, '수령을 되돌렸습니다'),
     });
@@ -71,51 +124,91 @@ export function Receiving() {
       <div className="page-head">
         <div>
           <h1>입고</h1>
-          <p>물품이 도착하면 보관 온도를 확인하고 물품 수령을 누른 뒤 확인하면 끝입니다. 수령일과 수령자가 기록되고, 해당 사이트 재고에 자동으로 추가됩니다.</p>
+          <p>물품이 도착하면 <b>보관 온도</b>를 확인하고 <b>물품 수령</b>을 누른 뒤 확인하면 끝입니다. 수령일과 수령자가 기록되고, 해당 사이트 재고에 자동으로 추가됩니다.</p>
         </div>
+        <span className="chip" style={{ background: '#fff', border: '1px solid #E2DDD0', color: '#4A5063', height: 32 }}>공용물품 관리자 · 동장 · 팀장 · 행정담당자 · 사이트 관리자만 사용</span>
       </div>
-      <div className="grid4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))' }}>
-        {[['1', '수령 기록', '수령일은 오늘, 수령자는 누른 사람으로 자동 입력'], ['2', '재고 자동 추가', '배송 사이트 재고에 수령 수량만큼. 같은 Cat#는 수량 합산'], ['3', '주문자 알림', '앱 알림은 항상, 이메일은 확인 창에서 선택']].map(([n, t, d]) => (
+      <div className="grid4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))' }}>
+        {[['1', '수령 기록 · 예상 입고일', '수령일은 오늘, 수령자는 누른 사람으로 자동 입력. 예상 입고일은 주문일에 견적서의 납기를 더한 날이고, 지나면 ‘지연’으로 표시'],
+          ['2', '재고 자동 추가', '배송 사이트 재고에 실제로 받은 수량만큼. 수령 수량은 줄마다 고칠 수 있음(기본값은 주문 수량). 같은 Cat#는 수량 합산'],
+          ['3', '주문자 알림', '도착 사실은 주문자의 홈 알림에 표시. 이메일은 수령할 때 ‘이메일도 보내기’를 골라야 발송(기본은 보내지 않음)']].map(([n, t, d]) => (
           <div key={n} className="card pad row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', padding: 18 }}><span className="step">{n}</span><div><b>{t}</b><div className="small muted">{d}</div></div></div>
         ))}
       </div>
 
       <section className="card clip">
         <div className="card-head">
-          <h2>입고 대기 {waiting.length}</h2>
+          <div className="row">
+            <h2>입고 대기 <span className="mono">{waitingAll.length}</span></h2>
+            {doneLine && <span className="small" style={{ color: '#145C36' }}>{doneLine}</span>}
+            {delayedN > 0 && (
+              <button className="pill" aria-pressed={delayedOnly} onClick={() => setDelayedOnly((v) => !v)}
+                style={delayedOnly ? { background: '#9E1F17', borderColor: '#9E1F17', color: '#fff' } : { background: '#FDF3F1', borderColor: '#E8A9A1', color: '#9E1F17' }}>
+                <Icon name="clock" size={14} />지연 {delayedN}건 · {delayedOnly ? '지연만 보는 중' : '지연만 보기'}
+              </button>
+            )}
+          </div>
           <div className="row">
             <select className="select sm" style={{ width: 'auto' }} value={site} onChange={(e) => setSite(e.target.value)} aria-label="사이트"><option value="">모든 사이트</option>{sites.map((s) => <option key={s} value={s}>{siteName(s)}</option>)}</select>
-            <select className="select sm" style={{ width: 'auto' }} value={vendor} onChange={(e) => setVendor(e.target.value)} aria-label="업체"><option value="">모든 업체</option>{Array.from(new Set(items.map((i) => i.vendor_name))).map((v) => <option key={v} value={v}>{v}</option>)}</select>
-            <select className="select sm" style={{ width: 'auto' }} value={who} onChange={(e) => setWho(e.target.value)} aria-label="주문자"><option value="">모든 주문자</option>{Array.from(new Set(items.map((i) => i.requester_id))).map((u) => <option key={u} value={u}>{name(u)}</option>)}</select>
+            <select className="select sm" style={{ width: 'auto' }} value={vendor} onChange={(e) => setVendor(e.target.value)} aria-label="업체"><option value="">업체 전체</option>{Array.from(new Set(waitingAll.map((i) => i.vendor_name))).map((v) => <option key={v} value={v}>{v}</option>)}</select>
+            <select className="select sm" style={{ width: 'auto' }} value={who} onChange={(e) => setWho(e.target.value)} aria-label="주문자"><option value="">주문자 전체</option>{Array.from(new Set(waitingAll.map((i) => i.requester_id))).map((u) => <option key={u} value={u}>{name(u)}</option>)}</select>
             <input className="input sm" style={{ width: 220 }} placeholder="품목명 · Cat# · 주문자" value={search} onChange={(e) => setSearch(e.target.value)} />
-            <button className="btn primary sm" disabled={!selected.length} onClick={() => receive(selected)}>선택 {selected.length}건 수령</button>
+            <button className="btn outline sm" disabled={!selected.length} onClick={() => receiveMany(selected)}>{selected.length ? `선택 ${selected.length}건 수령` : '선택 수령'}</button>
           </div>
         </div>
-        {waiting.map((it) => (
-          <div key={it.id} className="row" style={{ padding: '16px 24px', borderTop: '1px solid #ECE8DE', alignItems: 'flex-start', flexWrap: 'nowrap', background: sel.has(it.id) ? '#F3F5FB' : undefined }}>
-            <input type="checkbox" aria-label={`${it.product_name} 선택`} checked={sel.has(it.id)} onChange={() => setSel((x) => { const s = new Set(x); s.has(it.id) ? s.delete(it.id) : s.add(it.id); return s; })} style={{ width: 18, height: 18, marginTop: 4 }} />
-            <div className="grow col" style={{ gap: 4, minWidth: 0 }}>
-              <b>{it.product_name}</b>
-              <span className="small muted"><span className="mono">{it.cat_no}</span> · {[it.brand, it.size].filter(Boolean).join(' · ')}</span>
-              <span className="row small" style={{ gap: 6 }}>{it.product_group && <Tag>{it.product_group}</Tag>}<span>보관</span><TempChip temp={it.storage_temp} /><Kind kind={it.kind} suffix={it.kind === 'common' ? siteName(it.site_id) : `${teamName(it.team_id)} · ${siteName(it.site_id)}`} />{it.issue_flag && <Tag bg="#FBE3E0" fg="#9E1F17">{ISSUE[it.issue_flag]}</Tag>}</span>
-              <span className="small muted">주문자 {name(it.requester_id)} · {it.vendor_name} · {dateKo(it.ordered_at, false)} 주문{it.lead_time ? ` · 납기 ${it.lead_time}` : ''}</span>
-            </div>
-            <div className="col right" style={{ gap: 0, minWidth: 64 }}><span className="small muted">수량</span><b className="mono">{it.received_qty ? `${it.received_qty}/` : ''}{it.quantity}</b></div>
-            <button className="btn primary sm" onClick={() => receive([it])}>물품 수령</button>
-            <div style={{ position: 'relative' }}>
-              <button className="btn ghost sm" aria-label="더 보기" aria-expanded={menu === it.id} onClick={() => setMenu(menu === it.id ? null : it.id)}><Icon name="more" /></button>
-              {menu === it.id && (
-                <div className="ac-list" style={{ left: 'auto', right: 0, width: 200 }} onMouseLeave={() => setMenu(null)}>
-                  <button onClick={() => { setMenu(null); partial(it); }}>부분 수령</button>
-                  {Object.entries(ISSUE).map(([k, l]) => <button key={k} onClick={() => { setMenu(null); issue(it, k); }}>이슈: {l}</button>)}
-                  {it.issue_flag && <button onClick={() => { setMenu(null); issue(it, ''); }}>이슈 표시 지우기</button>}
+        {filtersOn && <div className="row small" style={{ background: '#E7ECF7', padding: '8px 24px' }}>{waitingAll.length}건 중 {waiting.length}건 표시{delayedOnly ? ' · 지연만' : ''}{who ? ` · 주문자 ${name(who)}` : ''}{term ? ` · “${search}” 검색` : ''}<button className="link-btn" onClick={() => { setSite(''); setVendor(''); setWho(''); setSearch(''); setDelayedOnly(false); }}>필터 지우기</button></div>}
+        {waiting.map((it) => {
+          const d = delay(it);
+          const left = it.expected_on ? dayDiff(it.expected_on, today) : null;
+          const note = qtyNote(it);
+          const changed = qOf(it) !== remain(it);
+          return (
+            <div key={it.id} className="row" style={{ padding: '16px 24px', borderTop: '1px solid #ECE8DE', alignItems: 'flex-start', flexWrap: 'wrap', background: sel.has(it.id) ? '#F3F5FB' : undefined }}>
+              <input type="checkbox" aria-label={`${it.product_name} 선택`} checked={sel.has(it.id)} onChange={() => setSel((x) => { const s = new Set(x); s.has(it.id) ? s.delete(it.id) : s.add(it.id); return s; })} style={{ width: 18, height: 18, marginTop: 4 }} />
+              <div className="col" style={{ gap: 4, minWidth: 0, flex: '2 1 300px' }}>
+                <b>{it.product_name}</b>
+                <span className="small muted"><span className="mono">{it.cat_no}</span> · {[it.brand, it.size].filter(Boolean).join(' · ')}</span>
+                <span className="row small" style={{ gap: 6 }}>
+                  {it.product_group && <span className="tag5" style={{ background: '#EEF2FA', color: '#1E2F66' }}>{it.product_group}</span>}
+                  <span className="tag5" style={{ background: TEMP[it.storage_temp]?.bg, color: TEMP[it.storage_temp]?.fg }}>보관 {TEMP[it.storage_temp]?.long || '모름'}</span>
+                  <Kind kind={it.kind} suffix={it.kind === 'common' ? siteName(it.site_id) : `${teamName(it.team_id)} · ${siteName(it.site_id)}`} />
+                  {d > 0 && <span className="tag5" style={{ background: '#FBE3E0', color: '#9E1F17', fontWeight: 700 }}>지연 {d}일</span>}
+                  {it.issue_flag && <Tag bg="#FBE3E0" fg="#9E1F17">{ISSUE[it.issue_flag]}</Tag>}
+                </span>
+              </div>
+              <div className="small col" style={{ gap: 2, flex: '1 1 220px' }}>
+                <span>주문자 <b>{name(it.requester_id)}</b></span>
+                <span className="muted">{it.vendor_name} · {dateKo(it.ordered_at, false)} 주문</span>
+                {it.lead_time && <span className="muted">납기 {it.lead_time}</span>}
+                <span style={{ color: d > 0 ? '#9E1F17' : undefined, fontWeight: d > 0 ? 600 : undefined }}>
+                  {it.expected_on ? `예상 입고 ${dateKo(it.expected_on, false)} · ${left === 0 ? '오늘' : left! > 0 ? `${left}일 남음` : `${-left!}일 지남`}` : '예상 입고일 미정'}
+                  {isAdminish(me.scope) && <button className="link-btn small" style={{ marginLeft: 6 }} onClick={() => setExpected(it)}>고치기</button>}
+                </span>
+              </div>
+              <div className="col" style={{ gap: 2, alignItems: 'flex-end', width: 124 }}>
+                <span className="small muted">수령 수량</span>
+                <input className="input num" type="number" min={1} aria-label={`${it.product_name} 수령 수량`} style={{ width: 84, height: 40, fontSize: 16, fontWeight: 700, borderColor: changed ? '#C98500' : undefined }}
+                  value={qty[it.id] ?? remain(it)} onChange={(e) => setQty({ ...qty, [it.id]: e.target.value })} />
+                <span className="small" style={{ color: note.off ? '#7A4D00' : '#5E6273', textAlign: 'right' }}>{note.text}</span>
+              </div>
+              <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                <button className="btn primary" disabled={qOf(it) < 1} onClick={() => receiveOne(it)}><Icon name="check" />물품 수령</button>
+                <div style={{ position: 'relative' }}>
+                  <button className="btn ghost" aria-label="이슈 표시" aria-expanded={menu === it.id} onClick={() => setMenu(menu === it.id ? null : it.id)} style={{ width: 44, padding: 0 }}><Icon name="more" /></button>
+                  {menu === it.id && (
+                    <div className="ac-list" style={{ left: 'auto', right: 0, width: 210 }} onMouseLeave={() => setMenu(null)}>
+                      {Object.entries(ISSUE).map(([k, l]) => <button key={k} onClick={() => { setMenu(null); issue(it, k); }}>이슈: {l}</button>)}
+                      {it.issue_flag && <button onClick={() => { setMenu(null); issue(it, ''); }}>이슈 표시 지우기</button>}
+                      {isAdminish(me.scope) && <button onClick={() => { setMenu(null); setExpected(it); }}>예상 입고일 고치기</button>}
+                    </div>
+                  )}
                 </div>
-              )}
+              </div>
             </div>
-          </div>
-        ))}
-        {q.data && waiting.length === 0 && <div className="empty"><b>입고 대기 품목이 없습니다</b>{items.length ? '주문자 선택이나 검색어를 바꿔 보세요.' : '행정담당자가 주문 처리한 품목이 여기에 나타납니다.'}</div>}
-        <div className="note" style={{ margin: '0 24px 20px' }}>일부만 도착했거나 문제가 있으면 ⋯ 에서 부분 수령 또는 이슈 표시(백오더 · 단종 · 수량 불일치 · 주문 취소)를 고릅니다. 보이는 범위: 공용물품 관리자와 동장은 담당 사이트로 배송되는 품목, 팀장은 자기 팀 개인물품, 행정담당자와 사이트 관리자는 전체.</div>
+          );
+        })}
+        {q.data && waiting.length === 0 && <div className="empty"><b>조건에 맞는 입고 대기 품목이 없습니다</b>{items.length ? '주문자 선택이나 검색어를 바꿔 보세요.' : '행정담당자가 주문 처리한 품목이 여기에 나타납니다.'}</div>}
+        <div className="note" style={{ margin: '0 24px 20px' }}>일부만 도착했으면 수령 수량을 고쳐 적고 물품 수령을 누르세요. 문제가 있으면 <b>⋯</b> 에서 이슈 표시(백오더 · 단종 · 수량 불일치 · 주문 취소)를 고릅니다.{sites.length === 1 && <> <Link to={`/inventory/${sites[0]}`}>{siteName(sites[0])} 재고 보기</Link></>}</div>
       </section>
 
       {recent.length > 0 && (
@@ -125,13 +218,16 @@ export function Receiving() {
             const inv = invOf(it);
             const places = me.places.filter((p) => p.site_id === it.site_id).sort((a, b) => Number(b.temp === it.storage_temp) - Number(a.temp === it.storage_temp));
             return (
-              <div key={it.id} className="row" style={{ padding: '14px 24px', borderTop: '1px solid #ECE8DE', flexWrap: 'wrap' }}>
+              <div key={it.id} className="row" style={{ padding: '14px 24px', borderTop: '1px solid #ECE8DE', background: '#F2FAF5' }}>
                 <div className="grow col" style={{ gap: 2, minWidth: 240 }}>
                   <b>{it.product_name}</b>
-                  <span className="small" style={{ color: '#145C36' }}>{it.status === 'received' ? '수령 완료' : `부분 수령 ${it.received_qty}/${it.quantity}`} · {dateKo(it.received_at, false)} · {name(it.receiver_id)} · {siteName(it.site_id)} 재고{inv ? ` ${inv.quantity}개` : ''}</span>
+                  <span className="row small" style={{ gap: 8 }}>
+                    <StatusChip status={it.status === 'received' ? 'received' : 'ordered'} label={it.status === 'received' ? '수령 완료' : `부분 입고 ${it.received_qty}/${it.quantity}`} small />
+                    <span style={{ color: '#145C36' }}>{siteName(it.site_id)} 재고에 {it.received_qty}개 추가됨 · {mmdd(it.received_at)} {name(it.receiver_id)}{it.receive_closed ? ` · 주문 ${it.quantity} · ${it.quantity - it.received_qty}개 덜 받고 끝냄` : ''}</span>
+                  </span>
                 </div>
                 {inv && (
-                  <label className="row small">보관 장소 · <TempChip temp={it.storage_temp} />
+                  <label className="row small">보관 장소 (선택) · <TempChip temp={it.storage_temp} />
                     <select className="select sm" style={{ width: 'auto' }} value={inv.storage_place_id} onChange={(e) => act('receive.setPlace', { inventoryId: inv.id, placeId: e.target.value }, '보관 장소를 지정했습니다')}>
                       <option value="">미지정</option>
                       {places.map((p) => <option key={p.id} value={p.id}>{p.name} ({TEMP[p.temp]?.label})</option>)}
@@ -144,7 +240,13 @@ export function Receiving() {
           })}
         </section>
       )}
-      {sites.length === 1 && <Link to={`/inventory/${sites[0]}`} className="small">{siteName(sites[0])} 재고 보기</Link>}
+      <p className="small muted" style={{ margin: 0 }}>보이는 범위: 공용물품 관리자와 동장은 담당 사이트로 배송되는 품목, 팀장은 자기 팀 품목, 행정담당자와 사이트 관리자는 전체. 주문자 이름으로 골라 볼 수 있습니다.</p>
     </>
   );
+}
+
+/** 확인 창 안에서 나머지 처리 선택 (상태를 창 안에 둔다) */
+function ShortChoiceHolder({ short, onChange }: { short: number; onChange: (m: string) => void }) {
+  const [v, setV] = useState('wait');
+  return <ShortChoice short={short} value={v} onChange={(m) => { setV(m); onChange(m); }} />;
 }

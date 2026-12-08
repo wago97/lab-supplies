@@ -14,6 +14,11 @@ import { Inventory } from './pages/Inventory';
 import { Notify } from './pages/Notify';
 import { Settings } from './pages/Settings';
 import { Inbox } from './pages/Inbox';
+import { Search } from './pages/Search';
+import { RoundSummary } from './pages/RoundSummary';
+import { Cell } from './pages/Cell';
+import { Ecoli } from './pages/Ecoli';
+import { StoreApprove } from './pages/StoreApprove';
 import { ItemDrawerProvider } from './components/ItemDrawer';
 import { isAdminish, hasApproval } from '../../server/src/domain/scope';
 
@@ -36,6 +41,11 @@ export function App() {
                   <Route path="inventory" element={<Inventory />} />
                   <Route path="inventory/:siteId" element={<Inventory />} />
                   <Route path="inbox" element={<Inbox />} />
+                  <Route path="search" element={<Search />} />
+                  <Route path="cell" element={<Cell />} />
+                  <Route path="ecoli" element={<Ecoli />} />
+                  <Route path="storage-approve" element={<Guard when={(s) => isAdminish(s.me.scope)}><StoreApprove /></Guard>} />
+                  <Route path="summary" element={<Guard when={(s) => hasApproval(s.me.scope) || isAdminish(s.me.scope)}><RoundSummary /></Guard>} />
                   <Route path="approvals" element={<Guard when={(s) => hasApproval(s.me.scope)}><Approvals /></Guard>} />
                   <Route path="receiving" element={<Guard when={(s) => hasApproval(s.me.scope) || isAdminish(s.me.scope)}><Receiving /></Guard>} />
                   <Route path="final" element={<Guard when={(s) => isAdminish(s.me.scope)}><FinalOrder /></Guard>} />

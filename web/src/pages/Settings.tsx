@@ -5,6 +5,7 @@ import { useAct, useSession } from '../lib/session';
 import { useConfirm } from '../components/Confirm';
 import { Tag } from '../components/Chips';
 import { mmdd, TEMP, TEMP_OPTIONS } from '../lib/format';
+import { DelegatesAdmin, MinQty, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
 import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName, Round, Temp } from '../../../server/src/types';
 
 function UserSelect({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
@@ -36,13 +37,18 @@ export function Settings() {
   const { me } = useSession();
   return (
     <>
-      <div className="page-head"><div><h1>설정</h1><p>팀, 사이트, 주문 차수, 선택 항목, 사용자 등록과 권한을 관리합니다. 바꾼 내용은 확인 창에서 확인을 눌러야 적용되고, 다음 요청부터 반영됩니다.</p></div></div>
+      <div className="page-head"><div><h1>설정</h1><p>팀, 사이트, 주문 차수, 업체, 최소 보유 권장 수량, 승인 대리, 사유 빠른 문구, 선택 항목, 보관 관리 설정, 사용자 등록과 권한을 관리합니다. 바꾼 내용은 확인 창에서 확인을 눌러야 적용되고, 다음 요청부터 반영됩니다.</p></div></div>
+      <div className="grid2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(480px, 100%), 1fr))', alignItems: 'start' }}>
       <Teams />
       <Sites />
       <Rounds />
       <Vendors />
       <Options />
-      <EmailDefaults />
+      <MinQty />
+      <DelegatesAdmin />
+      <QuickReasonsAdmin />
+      <StorageSettingsSection />
+      </div>
       <UsersSection />
       {me.scope.siteAdmin && <Roles />}
     </>
@@ -199,33 +205,14 @@ function Rounds() {
           </div>
         );
       })}
-      <SettingsToggles keys={[['auto_next_round', '마감이 지나면 다음 차수를 자동으로 만들기 (2주 뒤 마감)'], ['deadline_reminder_email', '마감 하루 전 모든 구성원에게 이메일 알림 (앱 알림은 항상)'], ['deadline_pending_reminder', '마감 하루 전 승인 대기 건을 승인자에게 다시 알림']]} />
+      <SettingsToggles keys={[['auto_next_round', '마감 이후 요청은 다음 차수로 자동 배정 (지난 차수를 닫고 2주 뒤 마감인 차수를 자동으로 만듦)'], ['deadline_reminder_email', '마감 하루 전 모든 구성원에게 이메일 보내기'], ['deadline_pending_reminder', '마감 시 승인 대기 건을 승인자에게 이메일로 다시 알리기']]} />
+      <div className="note" style={{ background: '#F7F9FD', color: '#2A3A6E' }}><b>이메일은 기본으로 보내지 않습니다.</b> 위 두 가지 자동 이메일은 꺼진 상태로 시작하고, 켜야 발송됩니다. 승인 · 반려 · 주문 · 수령처럼 상태가 바뀔 때의 이메일은 결정하는 사람이 확인 창에서 ‘이메일도 보내기’를 골라야 나갑니다. 사이트 안 알림(홈)은 항상 표시됩니다.</div>
     </Section>
   );
 }
 
 function Vendors() {
-  const act = useAct();
-  const confirm = useConfirm();
-  const { me } = useSession();
-  const q = useQuery({ queryKey: ['final', '__vendors'], queryFn: () => api<{ vendorNames: VendorName[] }>('finalOrder', { roundId: '__none__' }) });
-  const [nv, setNv] = useState('');
-  void me;
-  return (
-    <Section title="업체 이름 기록" desc="업체 이름은 행정담당자가 최종 주문장에서 직접 입력합니다. 한 번 쓴 이름이 여기에 쌓여 자동완성에 쓰이고, 켜 둔 이름은 다음 차수 견적 칸에 미리 채워집니다." action={
-      <div className="row"><input className="input sm" placeholder="업체 이름" value={nv} onChange={(e) => setNv(e.target.value)} /><button className="btn outline sm" disabled={!nv.trim()} onClick={() => act('vendor.save', { name: nv }, '추가했습니다').then(() => setNv(''))}>+ 추가</button></div>}>
-      <div className="pills">
-        {(q.data?.vendorNames || []).map((v) => (
-          <span key={v.id} className="pill" style={{ gap: 10 }}>
-            <b>{v.name}</b>
-            <label className="check small" style={{ minHeight: 0 }}><input type="checkbox" checked={v.prefill_next_round} onChange={(e) => act('vendor.save', { ...v, prefill_next_round: e.target.checked }, e.target.checked ? '다음 차수에 미리 채웁니다' : '미리 채우기를 껐습니다')} />다음 차수 미리 채우기</label>
-            <button className="link-btn small" onClick={() => confirm({ title: '업체 이름을 지울까요?', lines: [v.name, '지난 주문 기록의 업체명은 그대로 남습니다.'], run: () => act('vendor.remove', { id: v.id }, '지웠습니다') })}>지우기</button>
-          </span>
-        ))}
-        {q.data && !q.data.vendorNames.length && <span className="small muted">아직 기록된 업체가 없습니다.</span>}
-      </div>
-    </Section>
-  );
+  return <VendorsManage />;
 }
 
 function Options() {
