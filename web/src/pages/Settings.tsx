@@ -65,13 +65,13 @@ function Teams() {
     confirm({
       title: t ? (v.active === false ? '이 팀을 비활성화할까요?' : '팀을 바꿀까요?') : '팀을 추가할까요?',
       lines: [next.name || '', `팀장 ${next.lead_user_id ? name(next.lead_user_id) : '지정 필요'}`, v.active === false ? '새 요청은 받지 않고, 지난 주문 기록은 그대로 남습니다.' : '주문 요청 화면과 승인함에 바로 반영됩니다.'],
-      run: () => act('team.save', { ...next, id: t?.id }, '저장했습니다').then(() => setDraft({})),
+      run: () => act('team.save', { ...next, id: t?.id }, t ? '저장했습니다' : `${next.name} 팀을 추가했습니다`).then(() => { setDraft({}); if (!t) setAdding(''); }),
     });
   };
   const [adding, setAdding] = useState('');
   return (
     <Section title="팀 관리" tag="개인물품" desc="팀을 추가하면 주문 요청 화면과 승인함에 바로 생깁니다. 팀을 없애면 비활성화됩니다." action={
-      <div className="row"><input className="input sm" placeholder="새 팀 이름" value={adding} onChange={(e) => setAdding(e.target.value)} /><button className="btn outline sm" disabled={!adding.trim()} onClick={() => save(null, { name: adding.trim() })}>+ 팀 추가</button></div>}>
+      <div className="row"><input className="input sm" placeholder="새 팀 이름" aria-label="새 팀 이름" value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && adding.trim()) { e.preventDefault(); save(null, { name: adding.trim() }); } }} /><button className={`btn sm ${adding.trim() ? 'primary' : 'outline'}`} disabled={!adding.trim()} title={adding.trim() ? '' : '왼쪽 칸에 팀 이름을 먼저 적으세요'} onClick={() => save(null, { name: adding.trim() })}>+ 팀 추가</button></div>}>
       {me.teams.map((t) => {
         const d = { ...t, ...draft[t.id] };
         const dirty = d.name !== t.name || d.lead_user_id !== t.lead_user_id;
