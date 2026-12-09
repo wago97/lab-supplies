@@ -243,3 +243,16 @@ describe('재고: 거의 떨어짐 · − / + · 주문장으로 채우기', () 
     expect([after.quantity, after.low_at]).toEqual([2, '']);
   });
 });
+
+describe('주문장으로 재고 채우기 (다시 올리기)', () => {
+  it('이미 있는 품목은 더 최근 수령일 때만 수량이 바뀐다', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    off('inventory.import', { items: [{ site_id: 'site_20', product_name: 'Tip', cat_no: 'T-1', quantity: 2, received_at: '2026-10-01' }] });
+    const id = env.db.all('inventory_items').find((x) => x.cat_no === 'T-1')!.id;
+    expect(off('inventory.import', { items: [{ site_id: 'site_20', product_name: 'Tip', cat_no: 'T1', quantity: 9, received_at: '2026-09-01' }] })).toMatchObject({ added: 0, updated: 0, skipped: 1 });
+    expect(off('inventory.import', { items: [{ site_id: 'site_20', product_name: 'Tip', cat_no: 'T1', quantity: 5, received_at: '2026-11-20', storage_temp: 'RT' }] })).toMatchObject({ updated: 1 });
+    const r = env.db.get('inventory_items', id)!;
+    expect([r.quantity, r.storage_temp, r.last_received_at.slice(0, 10)]).toEqual([5, 'RT', '2026-11-20']);
+  });
+});

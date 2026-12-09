@@ -8,7 +8,7 @@ const s = (v: unknown) => (v === null || v === undefined ? '' : String(v)).repla
 
 export interface StockRow {
   site_id: string; product_name: string; cat_no: string; brand: string; size: string; category: string; exp_category: string;
-  storage_temp: Temp; quantity: number; received_at: string;
+  storage_temp: Temp; quantity: number; received_at: string; detail?: string;
 }
 export interface StockImport { items: StockRow[]; problems: ImportProblem[]; sheet: string; rows: number; received: number }
 
@@ -33,10 +33,11 @@ export function convertStock(sheets: SheetRows[], sites: Pick<Site, 'id' | 'name
     for (let i = 0; i < Math.min(sh.rows.length, 6); i++) {
       const r = (sh.rows[i] || []).map((c) => s(c).toLowerCase().replace(/\s/g, ''));
       const f = (...ns: string[]) => r.findIndex((c) => ns.includes(c));
-      const name = f('productname', '품목명'), got = f('수령일', '입고일');
+      const name = f('productname', '품목명'), got = f('수령일', '입고일', 'receiveddate', 'receivedate');
       if (name >= 0 && got >= 0) {
-        col = { name, got, cat: f('cat#', 'catno'), size: f('size', '용량', '규격'), qty: f('수량', 'qty'), brand: f('brand', '브랜드'), ship: f('배송위치', '배송지', '사이트'),
-          group: f('productgroup', '분류'), exp: f('실험분류'), temp: f('보관온도', '온도') };
+        col = { name, got, cat: f('cat#', 'catno'), size: f('size', '용량', '규격'), qty: f('수량', 'qty', 'number', 'quantity'), brand: f('brand', '브랜드'),
+          ship: f('배송위치', '배송지', '사이트', 'deliveryplace', 'delivery'), group: f('productgroup', '분류'), exp: f('실험분류', 'experimentaltype'),
+          temp: f('보관온도', '온도', 'storagetemp'), detail: f('보관상세', '보관위치', '보관장소') };
         at = i;
         break;
       }
@@ -66,7 +67,7 @@ export function convertStock(sheets: SheetRows[], sites: Pick<Site, 'id' | 'name
       if (!prev || received > prev.received_at || (received === prev.received_at && i > prev._row)) {
         best.set(key, {
           site_id: site, product_name: name, cat_no: cat, brand: cat === brand ? s(get('cat')) : brand, size: s(get('size')), category: s(get('group')),
-          exp_category: s(get('exp')), storage_temp: tempOf(get('temp')), quantity: Number.isFinite(q) && q > 0 ? Math.round(q) : 1, received_at: received, _row: i,
+          exp_category: s(get('exp')), storage_temp: tempOf(get('temp')), detail: s(get('detail')), quantity: Number.isFinite(q) && q > 0 ? Math.round(q) : 1, received_at: received, _row: i,
         });
       }
     }

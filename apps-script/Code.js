@@ -1802,8 +1802,9 @@ ${ctx.appUrl}` });
     const items = Array.isArray(p.items) ? p.items : [];
     if (!items.length) fail("bad_input", "가져올 품목이 없습니다.");
     const sites = new Set(ctx.db.all("sites").map((s2) => s2.id));
-    const have = new Set(ctx.db.all("inventory_items").map((r) => `${r.site_id}|${r.cat_no_norm || "n:" + r.product_name.toLowerCase()}`));
-    let added = 0, skipped = 0;
+    const keyOf = (site, cat, name) => `${site}|${catNorm(cat) || "n:" + name.toLowerCase()}`;
+    const have = new Map(ctx.db.all("inventory_items").map((r) => [keyOf(r.site_id, r.cat_no, r.product_name), r.id]));
+    let added = 0, skipped = 0, updated = 0;
     for (const x of items) {
       const site = String(x.site_id || "");
       const name = String(x.product_name || "").trim().slice(0, 300);
@@ -1812,14 +1813,26 @@ ${ctx.appUrl}` });
         continue;
       }
       const cat = String(x.cat_no || "").trim().slice(0, 100);
-      const key = `${site}|${catNorm(cat) || "n:" + name.toLowerCase()}`;
-      if (have.has(key)) {
-        skipped++;
+      const key = keyOf(site, cat, name);
+      const rec = /^\d{4}-\d{2}-\d{2}/.test(String(x.received_at || "")) ? String(x.received_at).slice(0, 10) : "";
+      const existingId = have.get(key);
+      if (existingId) {
+        const cur = ctx.db.get("inventory_items", existingId);
+        if (!rec || rec <= (cur.last_received_at || "").slice(0, 10)) {
+          skipped++;
+          continue;
+        }
+        const patch = { last_received_at: `${rec}T09:00:00+09:00`, low_at: "", low_by: "" };
+        if (!cur.storage_temp && TEMPS2.includes(x.storage_temp) && x.storage_temp) patch.storage_temp = x.storage_temp;
+        if (!cur.location2 && x.detail) patch.location2 = String(x.detail).slice(0, 200);
+        const q2 = Math.max(0, Math.round(Number(x.quantity) || 0));
+        audit(ctx, "inventory", cur.id, "import_update", String(cur.quantity), String(q2));
+        setStockQty(ctx, ctx.db.update("inventory_items", cur.id, patch), q2);
+        updated++;
         continue;
       }
-      have.add(key);
       const q = Math.max(0, Math.round(Number(x.quantity) || 0));
-      ctx.db.insert("inventory_items", {
+      const made = ctx.db.insert("inventory_items", {
         id: newId("inv"),
         site_id: site,
         category: String(x.category || "").slice(0, 100),
@@ -1831,7 +1844,7 @@ ${ctx.appUrl}` });
         storage_temp: TEMPS2.includes(x.storage_temp) ? x.storage_temp : "",
         quantity: q,
         storage_place_id: "",
-        location2: "",
+        location2: String(x.detail || "").slice(0, 200),
         location3: "",
         exp_category: String(x.exp_category || "").slice(0, 100),
         last_received_at: /^\d{4}-\d{2}-\d{2}/.test(String(x.received_at || "")) ? `${x.received_at}T09:00:00+09:00` : "",
@@ -1839,10 +1852,11 @@ ${ctx.appUrl}` });
         zero_since: q > 0 ? "" : String(x.received_at || ""),
         min_qty: null
       });
+      have.set(key, made.id);
       added++;
     }
-    audit(ctx, "inventory", "import", "import", "", `${added} added · ${skipped} skipped`);
-    return { added, skipped };
+    audit(ctx, "inventory", "import", "import", "", `${added} added · ${updated} updated · ${skipped} skipped`);
+    return { added, updated, skipped };
   }
 
   // server/src/handlers/notify.ts

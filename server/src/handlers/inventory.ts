@@ -139,26 +139,41 @@ export function importStock(ctx: Ctx, p: any) {
   const items: any[] = Array.isArray(p.items) ? p.items : [];
   if (!items.length) fail('bad_input', '가져올 품목이 없습니다.');
   const sites = new Set(ctx.db.all('sites').map((s) => s.id));
-  const have = new Set(ctx.db.all('inventory_items').map((r) => `${r.site_id}|${r.cat_no_norm || 'n:' + r.product_name.toLowerCase()}`));
-  let added = 0, skipped = 0;
+  const keyOf = (site: string, cat: string, name: string) => `${site}|${catNorm(cat) || 'n:' + name.toLowerCase()}`;
+  const have = new Map(ctx.db.all('inventory_items').map((r) => [keyOf(r.site_id, r.cat_no, r.product_name), r.id]));
+  let added = 0, skipped = 0, updated = 0;
   for (const x of items) {
     const site = String(x.site_id || '');
     const name = String(x.product_name || '').trim().slice(0, 300);
     if (!sites.has(site) || !name) { skipped++; continue; }
     const cat = String(x.cat_no || '').trim().slice(0, 100);
-    const key = `${site}|${catNorm(cat) || 'n:' + name.toLowerCase()}`;
-    if (have.has(key)) { skipped++; continue; }
-    have.add(key);
+    const key = keyOf(site, cat, name);
+    const rec = /^\d{4}-\d{2}-\d{2}/.test(String(x.received_at || '')) ? String(x.received_at).slice(0, 10) : '';
+    const existingId = have.get(key);
+    if (existingId) {
+      // 이미 있는 품목: 이 파일의 수령일이 더 최근이면 그때 받은 수량으로 바꾸고, 비어 있는 온도 · 보관 위치를 채운다
+      const cur = ctx.db.get('inventory_items', existingId)!;
+      if (!rec || rec <= (cur.last_received_at || '').slice(0, 10)) { skipped++; continue; }
+      const patch: Partial<InventoryItem> = { last_received_at: `${rec}T09:00:00+09:00`, low_at: '', low_by: '' };
+      if (!cur.storage_temp && TEMPS.includes(x.storage_temp) && x.storage_temp) patch.storage_temp = x.storage_temp;
+      if (!cur.location2 && x.detail) patch.location2 = String(x.detail).slice(0, 200);
+      const q = Math.max(0, Math.round(Number(x.quantity) || 0));
+      audit(ctx, 'inventory', cur.id, 'import_update', String(cur.quantity), String(q));
+      setStockQty(ctx, ctx.db.update('inventory_items', cur.id, patch), q);
+      updated++;
+      continue;
+    }
     const q = Math.max(0, Math.round(Number(x.quantity) || 0));
-    ctx.db.insert('inventory_items', {
+    const made = ctx.db.insert('inventory_items', {
       id: newId('inv'), site_id: site, category: String(x.category || '').slice(0, 100), product_name: name, brand: String(x.brand || '').slice(0, 100),
       cat_no: cat, cat_no_norm: catNorm(cat), size: String(x.size || '').slice(0, 100), storage_temp: TEMPS.includes(x.storage_temp) ? x.storage_temp : '',
-      quantity: q, storage_place_id: '', location2: '', location3: '', exp_category: String(x.exp_category || '').slice(0, 100),
+      quantity: q, storage_place_id: '', location2: String(x.detail || '').slice(0, 200), location3: '', exp_category: String(x.exp_category || '').slice(0, 100),
       last_received_at: /^\d{4}-\d{2}-\d{2}/.test(String(x.received_at || '')) ? `${x.received_at}T09:00:00+09:00` : '', source_item_id: 'import',
       zero_since: q > 0 ? '' : String(x.received_at || ''), min_qty: null,
     });
+    have.set(key, made.id);
     added++;
   }
-  audit(ctx, 'inventory', 'import', 'import', '', `${added} added · ${skipped} skipped`);
-  return { added, skipped };
+  audit(ctx, 'inventory', 'import', 'import', '', `${added} added · ${updated} updated · ${skipped} skipped`);
+  return { added, updated, skipped };
 }
