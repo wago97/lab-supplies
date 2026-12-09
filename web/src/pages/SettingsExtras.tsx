@@ -1,4 +1,4 @@
-// 설정 (Page 3): 업체 관리 · 최소 보유 권장 수량 · 승인 대리 지정 · 사유 빠른 문구 · 보관 관리 설정
+// 설정 (Page 3): 업체 관리 · 승인 대리 지정 · 사유 빠른 문구 · 보관 관리 설정
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
@@ -71,56 +71,6 @@ export function VendorsManage() {
       ))}
       {q.data && !q.data.vendors.length && <span className="small muted">아직 등록된 업체가 없습니다.</span>}
       <div className="note">‘미리 채우기’를 켠 업체는 다음 차수 최종 주문장의 견적 열에 이름이 미리 들어갑니다. 제거하면 목록과 자동완성에서 빠지고, 지난 주문 기록에 적힌 업체 이름은 그대로 남습니다. 담당자 · 연락처는 행정담당자와 사이트 관리자에게만 보입니다.</div>
-    </Section>
-  );
-}
-
-// ── 최소 보유 권장 수량 ──
-export function MinQty() {
-  const { me, siteName } = useSession();
-  const act = useAct();
-  const confirm = useConfirm();
-  const s = me.scope;
-  const admin = s.siteAdmin || s.adminOfficer;
-  const sites = me.sites.filter((x) => x.active && (admin || s.headSiteIds.includes(x.id)));
-  const [site, setSite] = useState(sites[0]?.id || '');
-  const [term, setTerm] = useState('');
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const q = useQuery({ queryKey: ['inventory'], queryFn: () => api<{ items: InventoryItem[] }>('inventory') });
-  const rows = (q.data?.items || []).filter((r) => r.site_id === site && (!term || `${r.product_name} ${r.cat_no}`.toLowerCase().includes(term.toLowerCase()))).sort((a, b) => a.product_name.localeCompare(b.product_name));
-  const val = (r: InventoryItem) => draft[r.id] ?? (r.min_qty === null ? '' : String(r.min_qty));
-  const changed = rows.filter((r) => val(r) !== (r.min_qty === null ? '' : String(r.min_qty)));
-  if (!sites.length) return null;
-  const status = (r: InventoryItem) => {
-    const m = val(r) === '' ? null : Number(val(r));
-    if (r.quantity <= 0) return <Tag bg="#FBE3E0" fg="#9E1F17">재고 0</Tag>;
-    if (m === null) return <Tag>미설정</Tag>;
-    return r.quantity <= m ? <Tag bg="#FFF1D6" fg="#7A4D00">권장 수량 이하</Tag> : <Tag bg="#DDF1E5" fg="#145C36">충분</Tag>;
-  };
-  return (
-    <Section title="최소 보유 권장 수량" tag="재고" blue full desc={<>품목마다 사이트별로 정합니다. 재고가 이 수량 이하가 되거나 0이 되면 재고 목록의 그 줄에 <b>‘주문 신청’</b> 버튼이 나타나 바로 주문 요청으로 넘어갑니다. <b>사이트 관리자 · 행정담당자 · 동장(담당 사이트)</b>이 정합니다.</>}
-      action={<div className="row"><select className="select sm" aria-label="사이트" value={site} onChange={(e) => { setSite(e.target.value); setDraft({}); }}>{sites.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select><input className="input sm" style={{ width: 200 }} placeholder="품목명 · Cat#" value={term} onChange={(e) => setTerm(e.target.value)} /></div>}>
-      <div className="tbl-wrap" style={{ margin: '0 -24px', maxHeight: 460, overflow: 'auto' }}>
-        <table className="tbl" style={{ minWidth: 760 }}>
-          <thead><tr><th>품목</th><th>Cat#</th><th>용량(규격)</th><th className="right">현재 재고</th><th>최소 보유 권장 수량</th><th>상태</th></tr></thead>
-          <tbody>{rows.map((r) => (
-            <tr key={r.id}>
-              <td className="name">{r.product_name}</td><td className="mono small">{r.cat_no}</td><td>{r.size || '—'}</td><td className="num">{r.quantity}</td>
-              <td><input className="input sm num" style={{ width: 96 }} placeholder="없음" aria-label={`${r.product_name} 최소 보유 권장 수량`} value={val(r)} onChange={(e) => setDraft({ ...draft, [r.id]: e.target.value.replace(/[^\d]/g, '') })} /></td>
-              <td>{status(r)}</td>
-            </tr>
-          ))}</tbody>
-        </table>
-        {!rows.length && <div className="empty">{siteName(site)}에 등록된 재고가 없습니다.</div>}
-      </div>
-      <div className="row between">
-        <span className="small muted">비워 두면 권장 수량을 두지 않습니다(재고가 0일 때만 ‘주문 신청’이 나타남). 동장에게는 담당 사이트만 보입니다.</span>
-        <button className="btn primary" disabled={!changed.length} onClick={() => confirm({
-          title: '최소 보유 권장 수량을 저장할까요?',
-          lines: [`${siteName(site)} · ${changed.length}개 품목`, ...changed.slice(0, 8).map((r) => `· ${r.product_name}: ${r.min_qty ?? '없음'} → ${val(r) || '없음'}`)],
-          run: () => act('inventory.setMin', { lines: changed.map((r) => ({ id: r.id, min_qty: val(r) })) }, '저장했습니다').then(() => setDraft({})),
-        })}>바꾼 수량 저장</button>
-      </div>
     </Section>
   );
 }

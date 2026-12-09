@@ -29,7 +29,7 @@ export function TodoCard() {
   if (isAdminish(s) && t.storageApprovals) rows.push({ n: t.storageApprovals, tone: 'navy', title: '보관 신청 승인', sub: `Cell ${t.storageApprovalsCell} · E.coli stock ${t.storageApprovals - t.storageApprovalsCell}`, to: '/storage-approve' });
   if ((hasApproval(s) || isAdminish(s)) && t.receiving) rows.push({ n: t.receiving, tone: 'navy', title: '입고 대기', sub: t.receivingDelayed ? `그중 ${t.receivingDelayed}건은 예상 입고일이 지났습니다` : '물품이 도착하면 수령 처리', to: '/receiving' });
   if (isAdminish(s) && t.delayedAll) rows.push({ n: t.delayedAll, tone: 'red', title: '입고 지연', sub: '예상 입고일이 지난 품목 · 업체에 확인', to: '/receiving?delayed=1' });
-  if (t.inventoryNeed) rows.push({ n: t.inventoryNeed, tone: 'red', title: '주문이 필요한 재고', sub: `재고 0 또는 최소 보유 권장 수량 이하${t.inventoryNeedOnOrder ? ` · ${t.inventoryNeedOnOrder}건은 주문 중` : ''}`, to: '/inventory?need=1' });
+  if (t.inventoryNeed) rows.push({ n: t.inventoryNeed, tone: 'red', title: '주문이 필요한 재고', sub: `재고 소진 또는 거의 떨어짐${t.inventoryNeedOnOrder ? ` · ${t.inventoryNeedOnOrder}건은 주문 중` : ''}`, to: '/inventory?need=1' });
   if (isAdminish(s) && t.prevRound) rows.push({ n: '요약', tone: 'brown', title: `${t.prevRound.name} 마감 요약 보기`, sub: '팀별 · 사이트별 · 업체별 금액 합계', to: `/summary?round=${t.prevRound.id}` });
   return (
     <section className="card pad col" style={{ gap: 12, borderColor: '#C9B48A' }}>

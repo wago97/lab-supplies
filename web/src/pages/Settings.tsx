@@ -10,7 +10,7 @@ import { CellImport } from '../components/CellImport';
 import { PastImport } from '../components/PastImport';
 import { StockImport } from '../components/StockImport';
 import { EcoliImport } from '../components/EcoliImport';
-import { DelegatesAdmin, MinQty, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
+import { DelegatesAdmin, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
 import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName, Round, Temp } from '../../../server/src/types';
 import { teamLeads } from '../../../server/src/types';
 
@@ -60,7 +60,7 @@ export function Settings() {
   const { me } = useSession();
   return (
     <>
-      <div className="page-head"><div><h1>설정</h1><p>팀, 사이트, 주문 차수, 업체, 최소 보유 권장 수량, 승인 대리, 사유 빠른 문구, 선택 항목, 보관 관리 설정, 사용자 등록과 권한을 관리합니다. 바꾼 내용은 확인 창에서 확인을 눌러야 적용되고, 다음 요청부터 반영됩니다.</p></div></div>
+      <div className="page-head"><div><h1>설정</h1><p>팀, 사이트, 주문 차수, 업체, 승인 대리, 사유 빠른 문구, 선택 항목, 보관 관리 설정, 사용자 등록과 권한을 관리합니다. 바꾼 내용은 확인 창에서 확인을 눌러야 적용되고, 다음 요청부터 반영됩니다.</p></div></div>
       {/* 항목마다 한 창씩, 위에서 아래로 */}
       <div className="col" style={{ gap: 20 }}>
       <Teams />
@@ -68,7 +68,6 @@ export function Settings() {
       <Rounds />
       <Vendors />
       <Options />
-      <MinQty />
       <DelegatesAdmin />
       <QuickReasonsAdmin />
       <StorageSettingsSection />

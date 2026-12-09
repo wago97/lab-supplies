@@ -70,11 +70,11 @@ export function Search() {
           <div className="tbl-wrap"><table className="tbl" style={{ minWidth: 900 }}>
             <thead><tr><th>사이트</th><th>품목 · Brand</th><th>Cat#</th><th className="right">수량</th><th>보관 온도</th><th>보관 장소</th><th>주문</th></tr></thead>
             <tbody>{d.inventory.map((x) => {
-              const zero = x.quantity <= 0; const low = !zero && x.min_qty !== null && x.quantity <= x.min_qty;
+              const zero = x.quantity <= 0; const low = !zero && !!x.low_at;
               return (
                 <tr key={x.id}>
                   <td><Link to={`/inventory/${x.site_id}?q=${encodeURIComponent(term)}`} className="tag5" style={{ border: '1px solid #B4C0E0', background: '#F7F9FD', color: '#001871', textDecoration: 'none', height: 26 }}>{siteName(x.site_id)}</Link></td>
-                  <td><span className="name">{x.product_name}</span> {zero && <Tag bg="#FBE3E0" fg="#9E1F17">재고 0</Tag>}{low && <Tag bg="#FFF1D6" fg="#7A4D00">권장 수량 이하 · 최소 {x.min_qty}</Tag>}<div className="sub">{x.brand}</div></td>
+                  <td><span className="name">{x.product_name}</span> {zero && <Tag bg="#FBE3E0" fg="#9E1F17">재고 소진</Tag>}{low && <Tag bg="#FFF1D6" fg="#7A4D00">거의 떨어짐</Tag>}<div className="sub">{x.brand}</div></td>
                   <td className="mono small">{x.cat_no}</td>
                   <td className="num" style={{ color: zero ? '#9E1F17' : low ? '#7A4D00' : undefined, fontWeight: 600 }}>{x.quantity}</td>
                   <td><TempChip temp={x.storage_temp} /></td>

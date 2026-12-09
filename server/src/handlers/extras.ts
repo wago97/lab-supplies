@@ -12,9 +12,9 @@ import { itemsWithRef, requireAdmin } from './common';
 
 const isBounced = (it: OrderItem) => it.status === 'revision_requested' && it.revision_to === 'approver';
 
-/** 재고 줄이 주문이 필요한가: 재고 0 또는 최소 보유 권장 수량 이하 */
-export function needsOrder(inv: { quantity: number; min_qty: number | null }) {
-  return inv.quantity <= 0 || (inv.min_qty !== null && inv.min_qty !== undefined && inv.quantity <= inv.min_qty);
+/** 재고 줄이 주문이 필요한가: 재고 소진(0) 또는 '거의 떨어짐' 신고 */
+export function needsOrder(inv: { quantity: number; low_at?: string }) {
+  return inv.quantity <= 0 || !!inv.low_at;
 }
 
 /** 같은 사이트 · Cat#의 진행 중 주문 (승인 대기 ~ 입고 대기) */

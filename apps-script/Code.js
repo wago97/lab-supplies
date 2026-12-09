@@ -1488,7 +1488,7 @@ ${ctx.appUrl}` });
   // server/src/handlers/extras.ts
   var isBounced2 = (it) => it.status === "revision_requested" && it.revision_to === "approver";
   function needsOrder(inv) {
-    return inv.quantity <= 0 || inv.min_qty !== null && inv.min_qty !== void 0 && inv.quantity <= inv.min_qty;
+    return inv.quantity <= 0 || !!inv.low_at;
   }
   function onOrderMap(items) {
     const m = {};

@@ -36,7 +36,7 @@ export function StockImport() {
     lines: [
       [...bySite].filter(([id]) => only[id] !== false).map(([id, n]) => `${siteName(id)} ${n}`).join(' · '),
       '같은 사이트에 이미 있는 품목(같은 Cat# 또는 품목명)은 건너뜁니다.',
-      '수량은 가장 최근에 받은 수량입니다. 이미 다 쓴 품목은 재고 화면에서 ‘다 씀’을 누르거나, 재고 실사로 실제 수량을 맞춰 주세요.',
+      '수량은 가장 최근에 받은 수량입니다. 이미 다 쓴 품목은 재고 화면에서 ‘다 씀’을 눌러 재고 소진으로 바꾸거나, 재고 실사로 실제 수량을 맞춰 주세요.',
     ],
     confirmLabel: '넣기',
     run: () => act('inventory.import', { items: picked }, (r: any) => `재고 ${r.added.toLocaleString()}개를 넣었습니다${r.skipped ? ` (이미 있는 ${r.skipped}개 건너뜀)` : ''}`).then(() => { setSheets(null); setFile(''); }),

@@ -85,8 +85,6 @@ function demoData(db: MemoryDb) {
   db.update('order_items', 'itm_demo12', { item_no: `${kstDate(day(13)).slice(2, 4)}${kstDate(day(13)).slice(5, 7)}-2-02` });
   db.update('order_items', 'itm_demo13', { item_no: `${kstDate(day(13)).slice(2, 4)}${kstDate(day(13)).slice(5, 7)}-2-03` });
   db.update('order_items', 'itm_demo5', { expected_on: kstDate(day(-1)), lead_time: '1주' });
-  db.update('inventory_items', 'inv_1', { min_qty: 6 });
-  db.update('inventory_items', 'inv_3', { min_qty: 1 });
   db.update('order_items', 'itm_demo10', { site_id: 'site_abion', ship_label: db.get('sites', 'site_abion')!.ship_label });
   const tanks = db.all('storage_tanks');
   const car = tanks.find((t) => t.building === '20' && t.name === 'CAR Tank')!;
