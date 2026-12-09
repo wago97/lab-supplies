@@ -35,8 +35,9 @@ export interface Env {
   allowDevLogin?: boolean;
 }
 
-export interface ApiRequest { action: string; token?: string; params?: any }
-export type ApiResponse = { ok: true; data: unknown } | { ok: false; error: { code: string; message: string } };
+/** withMe: 저장 뒤 새 bootstrap(me)을 같은 응답에 실어 보낸다 (설정 저장 뒤 왕복 한 번 줄이기) */
+export interface ApiRequest { action: string; token?: string; params?: any; withMe?: boolean }
+export type ApiResponse = { ok: true; data: unknown; me?: MeResponse } | { ok: false; error: { code: string; message: string } };
 
 type Handler = (ctx: Ctx, p: any) => unknown;
 const R = (fn: Handler) => ({ fn, write: false });
@@ -137,7 +138,7 @@ export function bootstrap(ctx: Ctx): MeResponse {
     places: byOrder(ctx.db.all('storage_places')),
     rounds: ctx.db.all('order_rounds').slice().sort((a, b) => a.deadline_at.localeCompare(b.deadline_at)),
     options: byOrder(ctx.db.all('options')),
-    directory: ctx.db.all('users').filter((u) => u.active || admin).map((u) => ({
+    directory: ctx.db.all('users').map((u) => ({
       id: u.id, name: u.name, team_id: u.team_id, work_site_id: u.work_site_id, ...(admin ? { email: u.email } : {}), ...(u.active ? {} : { off: true }),
     })),
     emailQuota: emailQuota(ctx),
@@ -196,6 +197,10 @@ export function handle(env: Env, req: ApiRequest): ApiResponse {
       if (!fresh) throw new AppError('unauthorized', '로그인할 수 없는 계정입니다.');
       return route.fn(makeCtx(env, fresh), params);
     });
+    if (req.withMe) {
+      const after = findActiveUser(env, { id: uid });
+      if (after) return { ok: true, data, me: bootstrap(makeCtx(env, after)) };
+    }
     return { ok: true, data };
   } catch (e) {
     if (e instanceof AppError) return { ok: false, error: { code: e.code, message: e.message } };

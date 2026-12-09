@@ -2606,7 +2606,7 @@ ${ctx.appUrl}` });
       places: byOrder(ctx.db.all("storage_places")),
       rounds: ctx.db.all("order_rounds").slice().sort((a, b) => a.deadline_at.localeCompare(b.deadline_at)),
       options: byOrder(ctx.db.all("options")),
-      directory: ctx.db.all("users").filter((u) => u.active || admin).map((u) => ({
+      directory: ctx.db.all("users").map((u) => ({
         id: u.id,
         name: u.name,
         team_id: u.team_id,
@@ -2665,6 +2665,10 @@ ${ctx.appUrl}` });
         if (!fresh) throw new AppError("unauthorized", "로그인할 수 없는 계정입니다.");
         return route.fn(makeCtx(env2, fresh), params);
       });
+      if (req.withMe) {
+        const after = findActiveUser(env2, { id: uid });
+        if (after) return { ok: true, data: data2, me: bootstrap(makeCtx(env2, after)) };
+      }
       return { ok: true, data: data2 };
     } catch (e) {
       if (e instanceof AppError) return { ok: false, error: { code: e.code, message: e.message } };
@@ -2676,6 +2680,7 @@ ${ctx.appUrl}` });
   // server/gas/SheetsDb.ts
   var CACHE_TTL = 21600;
   var CHUNK = 9e4;
+  var APPEND_DROP = ["audit_logs", "notifications"];
   var SheetsDb = class {
     constructor() {
       this.ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -2822,11 +2827,11 @@ ${ctx.appUrl}` });
         if (s2.rows) {
           this.writeCache(t, { h: s2.header, r: s2.rows, g: s2.gap });
         } else {
-          const c = this.readCache(t);
-          if (c) this.writeCache(t, { h: c.h, r: [...c.r, ...s2.appended], g: c.g });
-          else {
-            SpreadsheetApp.flush();
-            this.writeCache(t, this.readSheet(t));
+          if (APPEND_DROP.includes(t)) {
+            this.cache.remove(`v:${t}`);
+          } else {
+            const c = this.readCache(t);
+            if (c) this.writeCache(t, { h: c.h, r: [...c.r, ...s2.appended], g: c.g });
           }
         }
       });

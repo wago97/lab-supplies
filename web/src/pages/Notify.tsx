@@ -43,7 +43,7 @@ export function Notify() {
     if (k === 'free') { setSubject(''); setBody(''); }
   };
   const groupLabel = (g: Group) => g.type === 'team' ? me.teams.find((t) => t.id === g.id)?.name : g.type === 'site' ? me.sites.find((s) => s.id === g.id)?.name : ROLE_GROUPS.find((r) => r.id === g.id)?.label;
-  const matches = find.trim().length >= 1 ? me.directory.filter((u) => !people.includes(u.id) && `${u.name} ${u.email || ''}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 6) : [];
+  const matches = find.trim().length >= 1 ? me.directory.filter((u) => !u.off && !people.includes(u.id) && `${u.name} ${u.email || ''}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 6) : [];
   const quotaShort = !!preview && preview.emailCount > preview.quota;
 
   const send = () =>

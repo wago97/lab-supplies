@@ -15,6 +15,9 @@ export const getToken = () => localStorage.getItem(TOKEN_KEY) || '';
 export const setToken = (t: string) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
 
 let onUnauthorized: () => void = () => {};
+/** 저장 응답에 실려 온 새 me를 세션에 넣는 곳 */
+let onMe: (me: any) => void = () => {};
+export const setMeHandler = (fn: (me: any) => void) => (onMe = fn);
 export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
 
 async function send(body: unknown): Promise<ApiResponse> {
@@ -35,8 +38,8 @@ async function send(body: unknown): Promise<ApiResponse> {
   return res.json();
 }
 
-export async function api<T = any>(action: string, params?: unknown): Promise<T> {
-  const r = await send({ action, token: getToken(), params });
+export async function api<T = any>(action: string, params?: unknown, opts?: { withMe?: boolean }): Promise<T> {
+  const r = await send({ action, token: getToken(), params, ...(opts?.withMe ? { withMe: true } : {}) });
   if (!r.ok) {
     if (r.error.code === 'unauthorized') {
       setToken('');
@@ -44,5 +47,6 @@ export async function api<T = any>(action: string, params?: unknown): Promise<T>
     }
     throw new ApiError(r.error.code, r.error.message);
   }
+  if (r.me) onMe(r.me);
   return r.data as T;
 }

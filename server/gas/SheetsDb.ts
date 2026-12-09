@@ -21,6 +21,8 @@ interface Cached { h: string[]; r: any[]; g: boolean }
 
 const CACHE_TTL = 21_600; // 6시간 (CacheService 최대)
 const CHUNK = 90_000;
+/** 줄만 쌓이고 거의 읽지 않는 탭: 저장 때 캐시를 다시 쓰지 않는다 */
+const APPEND_DROP: TableName[] = ['audit_logs', 'notifications'];
 
 export class SheetsDb implements Db {
   private ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -181,12 +183,14 @@ export class SheetsDb implements Db {
       if (s.rows) {
         this.writeCache(t, { h: s.header, r: s.rows, g: s.gap });
       } else {
-        // 읽지 않고 줄만 추가한 탭(기록 · 알림함): 캐시가 있으면 거기에 이어 붙인다
-        const c = this.readCache(t);
-        if (c) this.writeCache(t, { h: c.h, r: [...c.r, ...s.appended], g: c.g });
-        else {
-          SpreadsheetApp.flush();
-          this.writeCache(t, this.readSheet(t));
+        // 읽지 않고 줄만 추가한 탭(기록 · 알림함)
+        if (APPEND_DROP.includes(t)) {
+          // 감사 기록은 계속 커지고 거의 읽지 않으므로 캐시를 고쳐 쓰지 않고 지운다 (다음에 읽을 때만 시트에서 읽음)
+          this.cache.remove(`v:${t}`);
+        } else {
+          // 캐시가 있으면 거기에 이어 붙이고, 없으면 그대로 둔다 (저장할 때 시트 전체를 다시 읽지 않음)
+          const c = this.readCache(t);
+          if (c) this.writeCache(t, { h: c.h, r: [...c.r, ...s.appended], g: c.g });
         }
       }
     });

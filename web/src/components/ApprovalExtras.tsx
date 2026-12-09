@@ -80,7 +80,7 @@ export function DelegationBox({ approverId }: { approverId?: string }) {
             <label className="field"><span className="lbl">대리인 <em>*</em></span>
               <select className="select" value={f.delegate_id} onChange={(e) => setF({ ...f, delegate_id: e.target.value })}>
                 <option value="">고르기</option>
-                {me.directory.filter((u) => u.id !== owner).map((u) => <option key={u.id} value={u.id}>{u.name}{roleText(u.id) ? ` · ${roleText(u.id)}` : ''}</option>)}
+                {me.directory.filter((u) => u.id !== owner && !u.off).map((u) => <option key={u.id} value={u.id}>{u.name}{roleText(u.id) ? ` · ${roleText(u.id)}` : ''}</option>)}
               </select></label>
             <label className="field"><span className="lbl">시작하는 날 <em>*</em></span><input className="input" type="date" value={f.starts_on} onChange={(e) => setF({ ...f, starts_on: e.target.value })} /></label>
             <label className="field"><span className="lbl">끝나는 날 <em>*</em></span><input className="input" type="date" value={f.ends_on} onChange={(e) => setF({ ...f, ends_on: e.target.value })} /></label>
