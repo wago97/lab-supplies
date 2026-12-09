@@ -273,3 +273,20 @@ describe('남은 수량 바로 적기', () => {
     expect(env.db.get('inventory_items', id)!.quantity).toBe(4);
   });
 });
+
+import { convertInvList, tempFromPlace } from '../src/domain/invListImport';
+describe('사이트 재고 list 가져오기', () => {
+  it('시트 이름으로 사이트, 보관 장소 만들기, 이미 있는 품목은 list 수량으로', () => {
+    const env = makeEnv();
+    const sites = env.db.all('sites');
+    const conv = convertInvList([{ name: '20동 재고 list', rows: [['Product name', 'Brand', 'Cat #', 'Number', 'Location 1', 'Location 2', 'Location 3', ''],
+      ['pepsin', 'PROMEGA', '243337', '2', '20동 4도 오른쪽 챔버', '5-8', '', 'Reagent'], ['pepsin', 'PROMEGA', '243337', '1 vial', '20동 -20도 회색 냉동고', '', '', ''], ['tube', '-', '-', '', '20동 RT', '', '', '']] }], sites);
+    expect(conv.items.map((x) => [x.product_name, x.quantity, x.storage_temp, x.location2, x.exp_category])).toEqual([['pepsin', 3, '4C', '5-8', 'Reagent'], ['tube', 1, 'RT', '', '']]);
+    expect([tempFromPlace('81동 생공연 딥프리저'), tempFromPlace('창고')]).toEqual(['-80C', 'RT']);
+    const off = env.as('u_officer');
+    off('inventory.import', { items: [{ site_id: 'site_20', product_name: 'pepsin old', cat_no: '243-337', quantity: 9 }] });
+    expect(off('inventory.importList', { items: conv.items })).toMatchObject({ added: 1, updated: 1, placesMade: 2 });
+    const p = env.db.all('inventory_items').find((x) => x.cat_no_norm === '243337')!;
+    expect([p.quantity, p.location2, env.db.get('storage_places', p.storage_place_id)!.name]).toEqual([3, '5-8', '20동 4도 오른쪽 챔버']);
+  });
+});

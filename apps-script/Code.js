@@ -1919,6 +1919,83 @@ ${ctx.appUrl}` });
     if (p.low) inv = ctx.db.update("inventory_items", inv.id, { low_at: kstIso(ctx.now), low_by: ctx.user.id });
     return { inventory: inv };
   }
+  function importList(ctx, p) {
+    var _a;
+    if (!isAdminish(ctx.scope)) fail("forbidden", "재고 가져오기는 행정담당자 · 사이트 관리자만 합니다.");
+    const items = Array.isArray(p.items) ? p.items : [];
+    if (!items.length) fail("bad_input", "가져올 품목이 없습니다.");
+    const sites = new Set(ctx.db.all("sites").map((x) => x.id));
+    const norm = (v) => v.toLowerCase().replace(/\s/g, "");
+    const places = new Map(ctx.db.all("storage_places").map((pl) => [`${pl.site_id}|${norm(pl.name)}`, pl.id]));
+    let placesMade = 0;
+    const placeId = (site, name, temp) => {
+      const n = String(name || "").trim().slice(0, 100);
+      if (!n) return "";
+      const k = `${site}|${norm(n)}`;
+      if (places.has(k)) return places.get(k);
+      const order2 = ctx.db.all("storage_places").filter((x) => x.site_id === site).length + 1;
+      const pl = ctx.db.insert("storage_places", { id: newId("plc"), site_id: site, name: n, temp: TEMPS2.includes(temp) ? temp : "", sort_order: order2 });
+      places.set(k, pl.id);
+      placesMade++;
+      return pl.id;
+    };
+    const keyOf = (site, cat, name) => `${site}|${catNorm(cat) || "n:" + name.toLowerCase()}`;
+    const have = new Map(ctx.db.all("inventory_items").map((r) => [keyOf(r.site_id, r.cat_no, r.product_name), r.id]));
+    let added = 0, updated = 0, skipped = 0;
+    for (const x of items) {
+      const site = String(x.site_id || "");
+      const name = String(x.product_name || "").trim().slice(0, 300);
+      if (!sites.has(site) || !name) {
+        skipped++;
+        continue;
+      }
+      const cat = String(x.cat_no || "").trim().slice(0, 100);
+      let temp = TEMPS2.includes(x.storage_temp) ? x.storage_temp : "";
+      const plc = placeId(site, x.place_name, temp);
+      if (!temp && plc) temp = ((_a = ctx.db.get("storage_places", plc)) == null ? void 0 : _a.temp) || "";
+      const q = Math.max(0, Math.round(Number(x.quantity) || 0));
+      const fields = {
+        storage_place_id: plc,
+        location2: String(x.location2 || "").slice(0, 200),
+        location3: String(x.location3 || "").slice(0, 300),
+        ...x.exp_category ? { exp_category: String(x.exp_category).slice(0, 100) } : {},
+        ...temp ? { storage_temp: temp } : {}
+      };
+      const k = keyOf(site, cat, name);
+      const existingId = have.get(k);
+      if (existingId) {
+        const cur = ctx.db.get("inventory_items", existingId);
+        const patch = { ...fields, ...x.brand && !cur.brand ? { brand: String(x.brand).slice(0, 100) } : {} };
+        if (!plc) delete patch.storage_place_id;
+        audit(ctx, "inventory", cur.id, "import_list", String(cur.quantity), String(q));
+        setStockQty(ctx, ctx.db.update("inventory_items", cur.id, patch), q);
+        updated++;
+        continue;
+      }
+      const made = ctx.db.insert("inventory_items", {
+        id: newId("inv"),
+        site_id: site,
+        category: "",
+        product_name: name,
+        brand: String(x.brand || "").slice(0, 100),
+        cat_no: cat,
+        cat_no_norm: catNorm(cat),
+        size: "",
+        storage_temp: temp,
+        quantity: q,
+        exp_category: "",
+        last_received_at: "",
+        source_item_id: "import_list",
+        zero_since: "",
+        min_qty: null,
+        ...fields
+      });
+      have.set(k, made.id);
+      added++;
+    }
+    audit(ctx, "inventory", "import_list", "import", "", `${added} added · ${updated} updated · ${skipped} skipped · places ${placesMade}`);
+    return { added, updated, skipped, placesMade };
+  }
 
   // server/src/handlers/notify.ts
   function resolveGroups(ctx, groups, userIds) {
@@ -2840,6 +2917,7 @@ ${ctx.appUrl}` });
     "inventory.remain": W(setRemaining),
     "inventory.plus": W(plusOne),
     "inventory.import": W(importStock),
+    "inventory.importList": W(importList),
     "inventory.undoUse": W(undoUse),
     "inventory.adjust": W(adjust),
     "inventory.create": W(create),

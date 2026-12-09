@@ -87,6 +87,7 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   'inventory.remain': W(inventory.setRemaining),
   'inventory.plus': W(inventory.plusOne),
   'inventory.import': W(inventory.importStock),
+  'inventory.importList': W(inventory.importList),
   'inventory.undoUse': W(inventory.undoUse),
   'inventory.adjust': W(inventory.adjust),
   'inventory.create': W(inventory.create),

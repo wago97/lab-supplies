@@ -68,7 +68,7 @@ export function SessionGate({ login, children }: { login: (onLogin: (token: stri
 }
 
 /** 서버 작업 실행 → 안내 → 목록은 뒤에서 새로고침 */
-const ME_ACTIONS = /^(team|site|place|round|option|settings|user|vendor|delegate|reason)\./;
+const ME_ACTIONS = /^((team|site|place|round|option|settings|user|vendor|delegate|reason)\.|inventory\.importList$)/;
 export function useAct() {
   const qc = useQueryClient();
   const toast = useToast();

@@ -9,6 +9,7 @@ import { fileToTsv } from '../lib/xlsx';
 import { CellImport } from '../components/CellImport';
 import { PastImport } from '../components/PastImport';
 import { StockImport } from '../components/StockImport';
+import { InvListImport } from '../components/InvListImport';
 import { EcoliImport } from '../components/EcoliImport';
 import { DelegatesAdmin, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
 import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName, Round, Temp } from '../../../server/src/types';
@@ -72,6 +73,7 @@ export function Settings() {
       <QuickReasonsAdmin />
       <StorageSettingsSection />
       <PastImport />
+      <InvListImport />
       <StockImport />
       <CellImport />
       <EcoliImport />
