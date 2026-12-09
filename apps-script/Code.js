@@ -920,7 +920,15 @@ ${ctx.appUrl}` });
       if (!`${x.product_name} ${x.cat_no}`.toLowerCase().includes(q)) continue;
       offer(x.cat_no_norm || `name:${x.product_name.toLowerCase()}`, { at: x.ordered_at || "", past: x });
     }
-    const results = Array.from(seen.values()).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12).map(({ order: it, past: x, at }) => {
+    const rank = (h) => {
+      var _a, _b;
+      const n = (((_a = h.order) == null ? void 0 : _a.product_name) || ((_b = h.past) == null ? void 0 : _b.product_name) || "").toLowerCase();
+      if (n.startsWith(q)) return 0;
+      if (n.split(/[\s,()/\-_]+/).some((w) => w.startsWith(q))) return 1;
+      if (n.includes(q)) return 2;
+      return 3;
+    };
+    const results = Array.from(seen.values()).sort((a, b) => rank(a) - rank(b) || b.at.localeCompare(a.at)).slice(0, 15).map(({ order: it, past: x, at }) => {
       var _a, _b, _c, _d;
       return it ? {
         src: "order",

@@ -146,9 +146,17 @@ export function pastLookup(ctx: Ctx, p: any) {
     if (!`${x.product_name} ${x.cat_no}`.toLowerCase().includes(q)) continue;
     offer(x.cat_no_norm || `name:${x.product_name.toLowerCase()}`, { at: x.ordered_at || '', past: x });
   }
+  // 순서: 품목명이 친 글자로 시작 → 단어가 그 글자로 시작 → 품목명에 들어 있음 → Cat# 등, 같은 단계에서는 최근 주문 먼저
+  const rank = (h: Hit) => {
+    const n = (h.order?.product_name || h.past?.product_name || '').toLowerCase();
+    if (n.startsWith(q)) return 0;
+    if (n.split(/[\s,()/\-_]+/).some((w) => w.startsWith(q))) return 1;
+    if (n.includes(q)) return 2;
+    return 3;
+  };
   const results = Array.from(seen.values())
-    .sort((a, b) => b.at.localeCompare(a.at))
-    .slice(0, 12)
+    .sort((a, b) => rank(a) - rank(b) || b.at.localeCompare(a.at))
+    .slice(0, 15)
     .map(({ order: it, past: x, at }) => it
       ? {
         src: 'order' as const, product_name: it.product_name, cat_no: it.cat_no, brand: it.brand, size: it.size, product_group: it.product_group,
