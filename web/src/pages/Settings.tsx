@@ -56,7 +56,8 @@ export function Settings() {
   return (
     <>
       <div className="page-head"><div><h1>설정</h1><p>팀, 사이트, 주문 차수, 업체, 최소 보유 권장 수량, 승인 대리, 사유 빠른 문구, 선택 항목, 보관 관리 설정, 사용자 등록과 권한을 관리합니다. 바꾼 내용은 확인 창에서 확인을 눌러야 적용되고, 다음 요청부터 반영됩니다.</p></div></div>
-      <div className="grid2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(480px, 100%), 1fr))', alignItems: 'start' }}>
+      {/* 항목마다 한 창씩, 위에서 아래로 */}
+      <div className="col" style={{ gap: 20 }}>
       <Teams />
       <Sites />
       <Rounds />
@@ -94,18 +95,15 @@ function Teams() {
         const d = { ...t, ...draft[t.id] };
         const dirty = d.name !== t.name || d.lead_user_id !== t.lead_user_id || (d.lead2_user_id || '') !== (t.lead2_user_id || '');
         return (
-          <div key={t.id} className="col" style={{ gap: 8, borderBottom: '1px solid #ECE8DE', paddingBottom: 12, opacity: t.active ? 1 : 0.6 }}>
-            <div className="row" style={{ gap: 8 }}>
-              <input className="input sm" style={{ flex: 1, minWidth: 160 }} aria-label="팀 이름" value={d.name} onChange={(e) => setDraft({ ...draft, [t.id]: { ...draft[t.id], name: e.target.value } })} />
-              {!teamLeads(t).length && <Tag bg="#FFF1D6" fg="#7A4D00">팀장 지정 필요</Tag>}
-              {dirty && <button className="btn primary sm" onClick={() => save(t, { name: d.name, lead_user_id: d.lead_user_id, lead2_user_id: d.lead2_user_id || '' })}>저장</button>}
-              <button className="btn ghost sm" onClick={() => save(t, { active: !t.active })}>{t.active ? '비활성화' : '다시 사용'}</button>
-            </div>
-            <div className="row" style={{ gap: 8 }}>
-              <span className="small muted" style={{ width: 40 }}>팀장</span>
-              <UserSelect label={`${t.name} 팀장`} teamId={t.id} exclude={d.lead2_user_id} value={d.lead_user_id} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead_user_id: v } })} />
-              <UserSelect label={`${t.name} 팀장 2`} teamId={t.id} emptyLabel="+ 두 번째 팀장 (선택)" exclude={d.lead_user_id} value={d.lead2_user_id || ''} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead2_user_id: v } })} />
-            </div>
+          <div key={t.id} className="row" style={{ gap: 8, flexWrap: 'wrap', borderBottom: '1px solid #ECE8DE', paddingBottom: 12, opacity: t.active ? 1 : 0.6 }}>
+            <input className="input sm" style={{ width: 260, flex: 'none' }} aria-label="팀 이름" value={d.name} onChange={(e) => setDraft({ ...draft, [t.id]: { ...draft[t.id], name: e.target.value } })} />
+            <span className="small muted" style={{ marginLeft: 8 }}>팀장</span>
+            <div style={{ width: 220 }}><UserSelect label={`${t.name} 팀장`} teamId={t.id} exclude={d.lead2_user_id} value={d.lead_user_id} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead_user_id: v } })} /></div>
+            <div style={{ width: 220 }}><UserSelect label={`${t.name} 팀장 2`} teamId={t.id} emptyLabel="+ 두 번째 팀장 (선택)" exclude={d.lead_user_id} value={d.lead2_user_id || ''} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead2_user_id: v } })} /></div>
+            {!teamLeads(t).length && <Tag bg="#FFF1D6" fg="#7A4D00">팀장 지정 필요</Tag>}
+            <div className="grow" />
+            {dirty && <button className="btn primary sm" onClick={() => save(t, { name: d.name, lead_user_id: d.lead_user_id, lead2_user_id: d.lead2_user_id || '' })}>저장</button>}
+            <button className="btn ghost sm" onClick={() => save(t, { active: !t.active })}>{t.active ? '비활성화' : '다시 사용'}</button>
           </div>
         );
       })}
