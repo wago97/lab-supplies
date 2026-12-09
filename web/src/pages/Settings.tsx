@@ -437,12 +437,16 @@ function Roles() {
   const act = useAct();
   const confirm = useConfirm();
   const q = useQuery({ queryKey: ['adminUsers'], queryFn: () => api<{ users: User[] }>('adminUsers') });
-  const users = (q.data?.users || []).filter((u) => u.active);
+  const active = (q.data?.users || []).filter((u) => u.active && !u.deleted_at);
+  const [adding, setAdding] = useState('');
   const derived = (u: User) => [
     ...me.teams.filter((t) => teamLeads(t).includes(u.id)).map((t) => `${t.name} 팀장`),
     ...me.sites.filter((s) => s.manager_user_id === u.id).map((s) => `${s.name} 공용물품 관리자`),
     ...me.sites.filter((s) => s.head_user_id === u.id).map((s) => `${s.name} 동장`),
   ];
+  // 역할이 있는 사람만 보여 준다: 사이트 관리자 · 행정담당자, 팀 관리 · 사이트에서 지정된 사람
+  const users = active.filter((u) => (u.roles || []).length || derived(u).length).sort((a, b) => a.name.localeCompare(b.name));
+  const rest = active.filter((u) => !users.includes(u)).sort((a, b) => a.name.localeCompare(b.name));
   const toggle = (u: User, role: 'site_admin' | 'admin_officer', on: boolean) => {
     const roles = on ? [...u.roles, role] : u.roles.filter((r) => r !== role);
     confirm({
@@ -452,7 +456,15 @@ function Roles() {
     });
   };
   return (
-    <Section title="사용자 · 역할 지정" tag="사이트 관리자만" desc="사이트 관리자와 행정담당자는 여기서 지정합니다. 팀장 · 공용물품 관리자 · 동장은 위의 팀 · 사이트에서 지정합니다. 한 사람이 여러 역할을 가질 수 있습니다.">
+    <Section title="사용자 · 역할 지정" tag="사이트 관리자만" desc="역할이 있는 사람만 보입니다. 사이트 관리자와 행정담당자는 여기서 지정하고, 팀장 · 공용물품 관리자 · 동장은 위의 팀 관리 · 사이트에서 지정합니다. 새로 역할을 줄 사람은 오른쪽에서 고르세요. 한 사람이 여러 역할을 가질 수 있습니다." action={
+      <div className="row" style={{ gap: 8 }}>
+        <select className="select sm" style={{ width: 200 }} aria-label="역할 줄 사람" value={adding} onChange={(e) => setAdding(e.target.value)}>
+          <option value="">사람 고르기</option>
+          {rest.map((u) => <option key={u.id} value={u.id}>{u.name} · {teamName(u.team_id) || '팀 없음'}</option>)}
+        </select>
+        <button className="btn outline sm" disabled={!adding} onClick={() => { const u = rest.find((x) => x.id === adding); if (u) toggle(u, 'admin_officer', true); setAdding(''); }}>+ 행정담당자</button>
+        <button className="btn outline sm" disabled={!adding} onClick={() => { const u = rest.find((x) => x.id === adding); if (u) toggle(u, 'site_admin', true); setAdding(''); }}>+ 사이트 관리자</button>
+      </div>}>
       <div className="tbl-wrap" style={{ margin: '0 -24px' }}>
         <table className="tbl" style={{ minWidth: 820 }}>
           <thead><tr><th>이름</th><th>팀 · 사이트</th><th>사이트 관리자</th><th>행정담당자</th><th>팀/사이트에서 지정된 역할</th></tr></thead>
@@ -463,11 +475,12 @@ function Roles() {
                 <td className="small">{teamName(u.team_id) || '—'} · {siteName(u.work_site_id) || '—'}</td>
                 <td><input type="checkbox" style={{ width: 18, height: 18 }} aria-label={`${u.name} 사이트 관리자`} checked={u.roles.includes('site_admin')} onChange={(e) => toggle(u, 'site_admin', e.target.checked)} /></td>
                 <td><input type="checkbox" style={{ width: 18, height: 18 }} aria-label={`${u.name} 행정담당자`} checked={u.roles.includes('admin_officer')} onChange={(e) => toggle(u, 'admin_officer', e.target.checked)} /></td>
-                <td className="small">{derived(u).join(' · ') || <span className="muted">일반사용자</span>}</td>
+                <td className="small">{derived(u).join(' · ') || <span className="muted">—</span>}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        {users.length === 0 && <div className="empty">역할이 지정된 사람이 없습니다.</div>}
       </div>
     </Section>
   );
