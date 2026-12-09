@@ -44,7 +44,6 @@ export function OrderRequest() {
   const [past, setPast] = useState<Past[]>([]);
   const [pastPick, setPastPick] = useState<Past | null>(null);
   const [acOpen, setAcOpen] = useState(false);
-  const [paste, setPaste] = useState<string | null>(null);
   const [err, setErr] = useState('');
   const [sent, setSent] = useState(0);
   const set = (k: keyof Form, v: string) => setF((x) => ({ ...x, [k]: v }));
@@ -180,13 +179,6 @@ export function OrderRequest() {
       run: () => act('order.cancel', { ids: [it.id] }, '요청을 취소했습니다'),
     });
 
-  const pastePreview = useMemo(() => parseTsv(paste || ''), [paste]);
-  const doPaste = async () => {
-    if (!pastePreview.length) return;
-    await act('cart.add', { items: pastePreview.map((r) => ({ ...r, kind, site_id: siteId, team_id: kind === 'personal' ? teamId : me.user.team_id || teamId, inventory_ack: true })) }, `${pastePreview.length}건을 담았습니다`);
-    setPaste(null);
-  };
-
   return (
     <>
       <div className="page-head">
@@ -267,10 +259,7 @@ export function OrderRequest() {
           </section>
 
           <section className="card pad col" style={{ gap: 16 }}>
-            <div className="row between">
-              <div className="row"><span className="step">3</span><h2>품목 정보</h2></div>
-              <button className="btn outline sm" onClick={() => setPaste('')}>엑셀에서 붙여넣기</button>
-            </div>
+            <div className="row"><span className="step">3</span><h2>품목 정보</h2></div>
             {(editId || fixId) && (
               <div className="warn row between">
                 <span>{fixId ? '수정 요청 받은 품목을 고치는 중입니다' : '담은 품목을 고치는 중입니다'} · {f.product_name}</span>
@@ -377,40 +366,11 @@ export function OrderRequest() {
           </section>
         </div>
       </div>
-
-      {paste !== null && (
-        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setPaste(null)}>
-          <div className="dialog wide" role="dialog" aria-modal="true" aria-labelledby="paste-t">
-            <h2 id="paste-t">엑셀에서 붙여넣기</h2>
-            <p className="small muted" style={{ margin: 0 }}>
-              엑셀에서 줄을 복사해 붙여넣으세요. 열 순서: <b>품목명 · Cat# · Brand · 용량 · 수량 · Product group · 비고</b> (뒤쪽 열은 비워도 됩니다). 지금 고른 구분({kind === 'common' ? `공용 · ${siteName(siteId)}` : `개인 · ${teamName(teamId)}`})으로 담깁니다.
-            </p>
-            <textarea className="textarea" style={{ minHeight: 160 }} autoFocus value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={'DMEM\t11965-092\tGibco\t500 mL\t2'} />
-            {pastePreview.length > 0 && (
-              <div className="lines" style={{ maxHeight: 200, overflow: 'auto' }}>
-                {pastePreview.map((r, i) => <div key={i}>{r.product_name} · <span className="mono">{r.cat_no}</span> · {r.size} × {r.quantity}</div>)}
-              </div>
-            )}
-            <div className="acts">
-              <button className="btn ghost" onClick={() => setPaste(null)}>취소</button>
-              <button className="btn primary" disabled={!pastePreview.length} onClick={doPaste}>{pastePreview.length}건 담기</button>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }
 
 const STATUS_TXT = (it: OrderItem) => (it.status === 'pending' ? '승인 대기' : '수정 요청');
-
-export function parseTsv(text: string) {
-  return text
-    .split(/\r?\n/)
-    .map((l) => l.split('\t').map((c) => c.trim()))
-    .filter((c) => c[0] && !/^품목/.test(c[0]))
-    .map((c) => ({ product_name: c[0], cat_no: c[1] || '', brand: c[2] || '', size: c[3] || '-', quantity: Number(String(c[4] || '1').replace(/[^\d.]/g, '')) || 1, product_group: c[5] || '', note: c[6] || '' }));
-}
 
 function Field({ label, req, children }: { label: string; req?: boolean; children: React.ReactNode }) {
   return (
