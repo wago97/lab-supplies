@@ -11,7 +11,7 @@ import type { EcoliStock } from '../../../server/src/types';
 import { inPeriod, KIND_PILL, MyRequests, PeriodControl, periodLabel, Pill, StorageData, ts, usePeriod, useStorage } from '../components/StorageKit';
 
 type Tab = 'status' | 'form' | 'log';
-const PAGE = 50;
+const PAGE = 20;
 
 /** 구분: 생산자 계정의 재학 · 졸업 (계정이 없으면 이관 값) */
 const kindOf = (d: StorageData, s: EcoliStock) => (s.maker_user_id ? (d.enrollment[s.maker_user_id] === 'graduated' ? '졸업' : '재학') : s.migrated_kind || '재학');

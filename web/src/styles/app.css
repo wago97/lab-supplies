@@ -188,3 +188,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .dashed { border: 1px dashed #A9B4D6; background: #F7F9FD; border-radius: 10px; }
 .panel-soft { background: #FBF7FA; }
 .mini-tabs { display: inline-flex; gap: 4px; }
+
+/* 촘촘한 표 (Cell 보관 현황) */
+.tbl.compact td { padding: 8px 10px; vertical-align: top; }
+.tbl.compact th { padding: 10px 10px; }

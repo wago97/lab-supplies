@@ -25,8 +25,11 @@ export function normDate(v: unknown): string {
   if (!t) return '';
   let m = t.match(/^(\d{4})(\d{2})(\d{2})(\.0+)?$/);
   if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  // 6자리: 230512 같은 YYMMDD (앞 4자리가 연도로 말이 안 될 때), 아니면 YYYYMM
+  m = t.match(/^(\d{2})(\d{2})(\d{2})(\.0+)?$/);
+  if (m && Number(`20${m[1]}`) <= 2099 && Number(m[1] + m[2]) > 2100 && Number(m[2]) >= 1 && Number(m[2]) <= 12 && Number(m[3]) >= 1 && Number(m[3]) <= 31) return `20${m[1]}-${m[2]}-${m[3]}`;
   m = t.match(/^(\d{4})(\d{2})(xx|XX)?$/);
-  if (m && Number(m[2]) >= 1 && Number(m[2]) <= 12) return `${m[1]}-${m[2]}-01`;
+  if (m && Number(m[1]) <= 2100 && Number(m[2]) >= 1 && Number(m[2]) <= 12) return `${m[1]}-${m[2]}-01`;
   m = t.match(/^(\d{2,4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})/);
   if (m) {
     const y = m[1].length === 2 ? `20${m[1]}` : m[1];

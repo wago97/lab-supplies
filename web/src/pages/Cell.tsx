@@ -110,19 +110,21 @@ function StatusTab({ d, onPutIn, onTake, initialQ }: { d: StorageData; onPutIn: 
           <b>승인 대기 {pendingCell.length}건 (Put in {pendingCell.filter((r) => r.action === 'put_in').length} · Take out {pendingCell.filter((r) => r.action === 'take_out').length})</b> 행정담당자나 사이트 관리자가 승인하면 보관 현황에 반영됩니다. 승인 대기 중인 자리는 박스 지도에 색으로 표시됩니다.
         </div>
       )}
-      <section className="card clip">
-        <div className="card-head"><h2>Cell 보관 현황</h2></div>
+      {/* 보관 현황 표와 박스 지도를 나란히 (지도는 화면에 붙어 따라 내려옴) */}
+      <div className="row" style={{ alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
+      <section className="card clip" style={{ flex: '1 1 560px', minWidth: 0 }}>
+        <div className="card-head"><h2>Cell 보관 현황</h2><span className="small muted">명칭을 누르면 오른쪽 박스 지도에 그 세포가 든 박스가 보입니다</span></div>
         <div className="tbl-wrap">
-          <table className="tbl" style={{ minWidth: 1510, fontSize: 13 }}>
+          <table className="tbl compact" style={{ minWidth: 1510, fontSize: 13 }}>
             <thead><tr><th>일자</th><th>명칭</th><th>passage</th><th>Selection marker</th><th>숙주생물체</th><th>삽입유전자</th><th>공여생물체</th><th>보관장소 (시설번호)</th><th>시설등급</th><th>비고</th><th>Stable 여부</th><th>보관위치</th><th>생산자</th><th>책임자</th><th className="right">꺼내기</th></tr></thead>
             <tbody>
               {pageRows.map(({ lot, vials, held }) => {
                 const remain = vials.length - held;
                 return (
                   <tr key={lot.id} style={current?.lot.id === lot.id ? { background: '#F7F9FD' } : undefined}>
-                    <td className="mono small">{lot.put_in_date}</td>
+                    <td className="mono small nowrap">{lot.put_in_date}</td>
                     <td>
-                      <button className="link-btn" title="박스 지도에서 보기" onClick={() => { setSelLot(lot.id); setSelBox(null); document.getElementById('boxmap')?.scrollIntoView({ behavior: 'smooth' }); }}>{lot.name}</button>
+                      <button className="link-btn" title="박스 지도에서 보기" onClick={() => { setSelLot(lot.id); setSelBox(null); document.getElementById('boxmap')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }}>{lot.name}</button>
                       <div className="row" style={{ gap: 4, marginTop: 2 }}>
                         {isMine(lot) && <span className="tag5" style={{ background: '#E7ECF7', color: '#001871', fontSize: 11 }}>내가 넣음</span>}
                         {remain <= 1 && <span className="tag5" style={{ background: '#FBE3E0', color: '#9E1F17', fontSize: 11 }}>{remain <= 0 ? '남은 vial 없음 (Take out 승인 대기)' : '마지막 1 vial'}</span>}
@@ -157,8 +159,8 @@ function StatusTab({ d, onPutIn, onTake, initialQ }: { d: StorageData; onPutIn: 
         <Pager total={shown.length} page={page} setPage={setPage} unit="종" />
       </section>
       {current && box && tank && (
-        <section id="boxmap" className="card pad row" style={{ alignItems: 'flex-start', gap: 28 }}>
-          <div className="col" style={{ gap: 10, flex: '1 1 300px', maxWidth: 420 }}>
+        <section id="boxmap" className="card pad col" style={{ gap: 12, flex: '0 1 440px', minWidth: 320, position: 'sticky', top: 76, maxHeight: 'calc(100vh - 92px)', overflow: 'auto' }}>
+          <div className="col" style={{ gap: 8 }}>
             <h2>박스 지도</h2>
             <b className="mono" style={{ color: '#001871', fontSize: 15 }}>{placeLabel(tank, box.rack, box.box, '').replace(/_$/, '').replace(/_site$/, '')}</b>
             <span className="small muted">{tank.layout === 'cane' ? 'Cane 하나에 site 1–5' : capacity(tank, box.rack, box.box) === 81 ? '81칸 박스 (9 × 9)' : `${capacity(tank, box.rack, box.box)}칸 박스`}</span>
@@ -168,13 +170,7 @@ function StatusTab({ d, onPutIn, onTake, initialQ }: { d: StorageData; onPutIn: 
                 <div className="pills">{boxes.map((p) => { const tk = d.tanks.find((x) => x.id === p.tank_id)!; const k = `${p.tank_id}|${p.rack}|${p.box}`; return <button key={k} className="pill" aria-pressed={k === `${box.tank_id}|${box.rack}|${box.box}`} onClick={() => setSelBox(k)}>{tk.name} · Rack{p.rack} · {unitWord(tk)}{p.box} <span className="n">{p.positions.length} vial</span></button>; })}</div>
               </div>
             )}
-            <span className="small muted">표에서 명칭을 누르면 그 세포가 든 박스가 보입니다. 지도는 따로 적지 않고 승인된 Put in · Take out 기록에서 자동으로 그려지므로, 목록과 지도가 어긋나지 않습니다. 승인 대기 중인 신청은 색으로 구분합니다.</span>
-            <div className="col" style={{ gap: 4 }}>
-              {boxLots.map(([lid, ps]) => <Swatch key={lid} bg={lid === current.lot.id ? '#001871' : '#E6E8EE'} border={lid === current.lot.id ? '1px solid #001871' : '1px solid #C9CFDF'} label={`${lotName(lid)}  ${rangeText(ps)}`} />)}
-              {boxPending.length > 0 && <Swatch bg="#FFF1D6" border="1px dashed #C98500" label={`Put in 승인 대기 ${rangeText(boxPending)}`} />}
-              {boxHolds.length > 0 && <Swatch bg="#F6E4F1" border="1px solid #82206B" label={`Take out 승인 대기 ${boxHolds.length}자리`} />}
-              <Swatch bg="#fff" border="1px dashed #C9CFDF" label={`빈 자리 ${freeIn(tank, box.rack, box.box, occ)}자리`} />
-            </div>
+            <span className="small muted">승인된 Put in · Take out 기록으로 자동으로 그려집니다. 승인 대기 중인 자리는 색으로 구분합니다.</span>
           </div>
           <BoxGrid tank={tank} rack={box.rack} box={box.box} occ={occ}
             cellStyle={(p, s) => {
@@ -184,8 +180,15 @@ function StatusTab({ d, onPutIn, onTake, initialQ }: { d: StorageData; onPutIn: 
               if (s.lot_id === current.lot.id) return { bg: '#001871', fg: '#fff', border: '1px solid #001871', title: lotName(s.lot_id) };
               return { bg: '#E6E8EE', fg: '#454B5E', border: '1px solid #C9CFDF', title: lotName(s.lot_id) };
             }} />
+          <div className="col" style={{ gap: 4, maxHeight: 220, overflow: 'auto', borderTop: '1px solid #ECE8DE', paddingTop: 8 }}>
+              {boxLots.map(([lid, ps]) => <Swatch key={lid} bg={lid === current.lot.id ? '#001871' : '#E6E8EE'} border={lid === current.lot.id ? '1px solid #001871' : '1px solid #C9CFDF'} label={`${lotName(lid)}  ${rangeText(ps)}`} />)}
+              {boxPending.length > 0 && <Swatch bg="#FFF1D6" border="1px dashed #C98500" label={`Put in 승인 대기 ${rangeText(boxPending)}`} />}
+              {boxHolds.length > 0 && <Swatch bg="#F6E4F1" border="1px solid #82206B" label={`Take out 승인 대기 ${boxHolds.length}자리`} />}
+              <Swatch bg="#fff" border="1px dashed #C9CFDF" label={`빈 자리 ${freeIn(tank, box.rack, box.box, occ)}자리`} />
+            </div>
         </section>
       )}
+      </div>
     </>
   );
 }
@@ -547,7 +550,7 @@ function LogTab({ d }: { d: StorageData }) {
 }
 
 
-const PAGE = 100;
+const PAGE = 20;
 /** 많은 줄을 100줄씩 나눠 보여 준다 */
 function Pager({ total, page, setPage, unit }: { total: number; page: number; setPage: (n: number) => void; unit: string }) {
   if (total <= PAGE) return null;
