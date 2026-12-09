@@ -1,3 +1,4 @@
+import { catNorm } from '../../../server/src/domain/catNorm';
 import { useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -115,7 +116,9 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
     return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [rows]);
   const t = term.trim().toLowerCase();
-  const match = (r: InventoryItem) => !t || `${r.product_name} ${r.cat_no} ${r.brand} ${r.size} ${placeText(me, r)} ${TEMP_WORDS[r.storage_temp] || ''} ${isFreq(r) ? '자주 주문' : ''}`.toLowerCase().includes(t);
+  // Cat#는 하이픈 · 띄어쓰기를 무시하고도 맞춘다 (11965-092 = 11965092)
+  const tCat = catNorm(term);
+  const match = (r: InventoryItem) => !t || (tCat.length >= 3 && r.cat_no_norm.includes(tCat)) || `${r.product_name} ${r.cat_no} ${r.brand} ${r.size} ${placeText(me, r)} ${TEMP_WORDS[r.storage_temp] || ''} ${isFreq(r) ? '자주 주문' : ''}`.toLowerCase().includes(t);
   const inCat = (r: InventoryItem) => !cat || (cat === '__freq' ? isFreq(r) : cat === '__need' ? needsOrder(r) : cat === '__used' ? r.quantity <= 0 : (r.category || '미분류') === cat);
   let shown = rows.filter(inCat).filter(match);
   shown = audit

@@ -382,7 +382,7 @@ export function OrderRequest() {
             </div>
             {dupQty > 0 && (
               <div className="warn col" style={{ gap: 6 }}>
-                <span><b>{siteName(shipSite)} 재고에 같은 Cat#가 {dupQty}개 있습니다</b> · <a href={`#/inventory/${shipSite}`}>재고 보기</a></span>
+                <span><b>{siteName(shipSite)} 재고에 같은 Cat#가 {dupQty}개 있습니다</b> · <a href={`#/inventory/${shipSite}?q=${encodeURIComponent(f.cat_no)}`} target="_blank" rel="noopener" title="새 탭에서 이 Cat# 재고만 보여 줍니다 (지금 쓰는 주문 요청은 그대로)">이 품목 재고 보기 (새 탭)</a></span>
                 <label className="check"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} />확인했고 그래도 요청</label>
               </div>
             )}
