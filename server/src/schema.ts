@@ -41,7 +41,7 @@ export const SCHEMA = {
   inbox: { id: 's', user_id: 's', kind: 's', title: 's', body: 's', item_id: 's', created_at: 's', read: 'b' },
   email_log: { id: 's', count: 'n' },
   // 예전 주문 목록에서 가져온 품목 (주문 요청 품목명 자동완성용 · 품목마다 가장 최근 주문 한 줄)
-  past_items: { id: 's', product_name: 's', cat_no: 's', cat_no_norm: 's', storage_temp: 's', ordered_at: 's', source: 's' },
+  past_items: { id: 's', product_name: 's', cat_no: 's', cat_no_norm: 's', storage_temp: 's', ordered_at: 's', source: 's', brand: 's' },
   approval_delegates: { id: 's', approver_id: 's', delegate_id: 's', starts_on: 's', ends_on: 's', note: 's', created_by: 's', created_at: 's', revoked_at: 's' },
   quick_reasons: { id: 's', scope: 's', label: 's', sort_order: 'n', active: 'b' },
   stock_audits: { id: 's', site_id: 's', user_id: 's', at: 's', checked_count: 'n', changed_count: 'n' },

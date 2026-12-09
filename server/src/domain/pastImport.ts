@@ -47,11 +47,11 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
       if (!name) continue;
       out.rows++;
       // Cat#와 Brand를 바꿔 적은 줄 (예: Cat# 'Welgene' · Brand 'LS015-10')
-      const brand = s(get('brand'));
+      let brand = s(get('brand'));
       const looksCat = /\d{3,}|\d+-\d+/.test(brand) && !/\s/.test(brand) && !/(m[lg]|[uμ]l|ea|kg|\dg|\dl|x\d|\dx)/i.test(brand);
       if (cat && !/\d/.test(cat) && looksCat) {
-        out.problems.push({ sheet: sh.name, row: i + 1, name, where: `Cat# ${cat} · Brand ${brand}`, msg: 'Cat#와 Brand가 바뀐 것 같아 Brand 값을 Cat#로 넣었습니다', level: 'warn' });
-        cat = brand;
+        out.problems.push({ sheet: sh.name, row: i + 1, name, where: `Cat# ${cat} · Brand ${brand}`, msg: 'Cat#와 Brand가 바뀐 것 같아 서로 바꿔 넣었습니다', level: 'warn' });
+        [cat, brand] = [brand, cat];
       }
       const date = normDate(get('date')) || normDate(get('req'));
       const norm = catNorm(cat);
@@ -59,7 +59,7 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
       const prev = best.get(key);
       // 같은 품목이면 가장 최근 주문 (날짜가 같으면 아래쪽 줄)
       if (!prev || date > prev.ordered_at || (date === prev.ordered_at && i > prev._row)) {
-        best.set(key, { id: `past_${best.size}`, product_name: name, cat_no: cat, cat_no_norm: norm, storage_temp: tempOf(get('temp')), ordered_at: date, source, _row: i });
+        best.set(key, { id: `past_${best.size}`, product_name: name, cat_no: cat, cat_no_norm: norm, brand, storage_temp: tempOf(get('temp')), ordered_at: date, source, _row: i });
       }
     }
     let n = 0;

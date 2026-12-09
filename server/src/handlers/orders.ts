@@ -143,7 +143,7 @@ export function pastLookup(ctx: Ctx, p: any) {
   }
   // 예전 주문 목록에서 가져온 품목: 앱 주문보다 최근이면 그것을 쓴다
   for (const x of ctx.db.all('past_items')) {
-    if (!`${x.product_name} ${x.cat_no}`.toLowerCase().includes(q)) continue;
+    if (!`${x.product_name} ${x.cat_no} ${x.brand || ''}`.toLowerCase().includes(q)) continue;
     offer(x.cat_no_norm || `name:${x.product_name.toLowerCase()}`, { at: x.ordered_at || '', past: x });
   }
   // 순서: 품목명이 친 글자로 시작 → 단어가 그 글자로 시작 → 품목명에 들어 있음 → Cat# 등, 같은 단계에서는 최근 주문 먼저
@@ -163,7 +163,7 @@ export function pastLookup(ctx: Ctx, p: any) {
         storage_temp: it.storage_temp, exp_type: it.exp_type, last_price: it.cat_no_norm ? last.get(it.cat_no_norm)?.price ?? null : null,
         last_at: it.cat_no_norm ? last.get(it.cat_no_norm)?.at ?? '' : '',
       }
-      : { src: 'past' as const, product_name: x!.product_name, cat_no: x!.cat_no, brand: '', size: '', product_group: '', storage_temp: x!.storage_temp, exp_type: '', last_price: null, last_at: at });
+      : { src: 'past' as const, product_name: x!.product_name, cat_no: x!.cat_no, brand: x!.brand || '', size: '', product_group: '', storage_temp: x!.storage_temp, exp_type: '', last_price: null, last_at: at });
   return { results };
 }
 
@@ -180,7 +180,7 @@ export function pastImport(ctx: Ctx, p: any) {
     if (!name) continue;
     const cat = String(x.cat_no || '').trim().slice(0, 100);
     ctx.db.insert('past_items', {
-      id: `past_${++n}`, product_name: name, cat_no: cat, cat_no_norm: catNorm(cat),
+      id: `past_${++n}`, product_name: name, cat_no: cat, cat_no_norm: catNorm(cat), brand: String(x.brand || '').trim().slice(0, 100),
       storage_temp: (['RT', '4C', '-20C', '-80C', '-196C'].includes(x.storage_temp) ? x.storage_temp : '') as Temp,
       ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || '')) ? x.ordered_at : '', source: String(x.source || '').slice(0, 100),
     });

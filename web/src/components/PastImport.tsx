@@ -40,14 +40,14 @@ export function PastImport() {
       lines: [
         `‘${conv.sheet}’ 탭 ${conv.rows.toLocaleString()}줄 → 품목 ${conv.items.length.toLocaleString()}개 (같은 품목은 가장 최근 주문 하나)`,
         ...(cnt.data?.count ? [`지금 들어 있는 ${cnt.data.count.toLocaleString()}개는 이 파일 내용으로 바뀝니다.`] : []),
-        '주문 요청에서 품목명이나 Cat#를 적으면 찾아 주고, 고르면 품목명 · Cat# · 보관 온도가 채워집니다. 승인함 · 주문장 · 금액에는 쓰이지 않습니다.',
+        '주문 요청에서 품목명이나 Cat#를 적으면 찾아 주고, 고르면 품목명 · Cat# · Brand · 보관 온도가 채워집니다. 승인함 · 주문장 · 금액에는 쓰이지 않습니다.',
       ],
       confirmLabel: '가져오기',
       run: () => act('past.import', { items: conv.items }, (r: any) => `예전 주문 품목 ${r.items.toLocaleString()}개를 가져왔습니다`).then(() => { setSheets(null); setFile(''); cnt.refetch(); }),
     });
   };
   return (
-    <Section title="예전 주문 목록 가져오기" tag="주문 요청 자동완성" full desc={<>예전 주문장 엑셀(Product name · Cat# · Order Date 열)을 올리면, 주문 요청에서 품목명을 적을 때 이 목록에서도 찾아 줍니다. 고르면 <b>품목명 · Cat# · 보관 온도</b>만 채워지고, 같은 품목이 여러 번 있으면 <b>가장 최근 주문</b>을 씁니다. 다시 올리면 새 파일 내용으로 통째로 바뀝니다.</>}>
+    <Section title="예전 주문 목록 가져오기" tag="주문 요청 자동완성" full desc={<>예전 주문장 엑셀(Product name · Cat# · Order Date 열)을 올리면, 주문 요청에서 품목명을 적을 때 이 목록에서도 찾아 줍니다. 고르면 <b>품목명 · Cat# · Brand · 보관 온도</b>가 채워지고, 같은 품목이 여러 번 있으면 <b>가장 최근 주문</b>을 씁니다. 다시 올리면 새 파일 내용으로 통째로 바뀝니다.</>}>
       {cnt.data && <div className="small muted">지금 들어 있는 예전 주문 품목: <b>{cnt.data.count.toLocaleString()}개</b>{cnt.data.source ? ` (${cnt.data.source})` : ''}</div>}
       <div
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
@@ -67,7 +67,7 @@ export function PastImport() {
           <div className="note" style={{ background: '#F7F9FD', color: '#2A3A6E' }}>
             ‘{conv.sheet}’ 탭 {conv.rows.toLocaleString()}줄 → <b>품목 {conv.items.length.toLocaleString()}개</b> (Cat# 없는 품목 {conv.items.filter((x) => !x.cat_no).length}개는 품목명으로 묶음)
             {!conv.hasTemp && <><br /><b>이 파일에는 보관 온도 열이 없어</b> 보관 온도는 비어 있게 들어갑니다. ‘보관 온도’ 열(실온 · 4℃ · −20℃ · −80℃ · −196℃)을 추가해 다시 올리면 함께 채워집니다. 앱에서 같은 품목을 더 최근에 주문하면 그 주문의 온도가 쓰입니다.</>}
-            {conv.problems.length > 0 && <><br />Cat#와 Brand가 바뀐 것 같은 줄 {conv.problems.length}건은 Brand 값을 Cat#로 넣었습니다: {conv.problems.map((p) => `${p.row}행 ${p.name}`).join(', ')}</>}
+            {conv.problems.length > 0 && <><br />Cat#와 Brand가 바뀐 것 같은 줄 {conv.problems.length}건은 서로 바꿔 넣었습니다: {conv.problems.map((p) => `${p.row}행 ${p.name}`).join(', ')}</>}
           </div>
           <div><button className="btn primary" disabled={!conv.items.length} onClick={run}>품목 {conv.items.length.toLocaleString()}개 가져오기</button></div>
         </div>

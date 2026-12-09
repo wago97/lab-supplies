@@ -118,7 +118,7 @@ export interface CellLog {
   places: PlacePick[] | null; count: number;
 }
 /** 예전 주문 목록에서 가져온 품목 (자동완성용) */
-export interface PastItem { id: string; product_name: string; cat_no: string; cat_no_norm: string; storage_temp: Temp; ordered_at: string; source: string }
+export interface PastItem { id: string; product_name: string; cat_no: string; cat_no_norm: string; storage_temp: Temp; ordered_at: string; source: string; brand?: string }
 export interface EcoliStock {
   id: string; date: string; name: string; host: string; insert_gene: string; donor: string; selection_marker: string; site_id: string;
   place_detail: string; quantity: number; maker: string; maker_user_id: string; migrated_kind: string; note: string; created_by: string;

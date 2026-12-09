@@ -489,7 +489,7 @@ ${ctx.appUrl}` });
     inbox: { id: "s", user_id: "s", kind: "s", title: "s", body: "s", item_id: "s", created_at: "s", read: "b" },
     email_log: { id: "s", count: "n" },
     // 예전 주문 목록에서 가져온 품목 (주문 요청 품목명 자동완성용 · 품목마다 가장 최근 주문 한 줄)
-    past_items: { id: "s", product_name: "s", cat_no: "s", cat_no_norm: "s", storage_temp: "s", ordered_at: "s", source: "s" },
+    past_items: { id: "s", product_name: "s", cat_no: "s", cat_no_norm: "s", storage_temp: "s", ordered_at: "s", source: "s", brand: "s" },
     approval_delegates: { id: "s", approver_id: "s", delegate_id: "s", starts_on: "s", ends_on: "s", note: "s", created_by: "s", created_at: "s", revoked_at: "s" },
     quick_reasons: { id: "s", scope: "s", label: "s", sort_order: "n", active: "b" },
     stock_audits: { id: "s", site_id: "s", user_id: "s", at: "s", checked_count: "n", changed_count: "n" },
@@ -919,7 +919,7 @@ ${ctx.appUrl}` });
       offer(it.cat_no_norm || `name:${it.product_name.toLowerCase()}`, { at: (it.requested_at || it.created_at || "").slice(0, 10), order: it });
     }
     for (const x of ctx.db.all("past_items")) {
-      if (!`${x.product_name} ${x.cat_no}`.toLowerCase().includes(q)) continue;
+      if (!`${x.product_name} ${x.cat_no} ${x.brand || ""}`.toLowerCase().includes(q)) continue;
       offer(x.cat_no_norm || `name:${x.product_name.toLowerCase()}`, { at: x.ordered_at || "", past: x });
     }
     const rank = (h) => {
@@ -943,7 +943,7 @@ ${ctx.appUrl}` });
         exp_type: it.exp_type,
         last_price: it.cat_no_norm ? (_b = (_a = last.get(it.cat_no_norm)) == null ? void 0 : _a.price) != null ? _b : null : null,
         last_at: it.cat_no_norm ? (_d = (_c = last.get(it.cat_no_norm)) == null ? void 0 : _c.at) != null ? _d : "" : ""
-      } : { src: "past", product_name: x.product_name, cat_no: x.cat_no, brand: "", size: "", product_group: "", storage_temp: x.storage_temp, exp_type: "", last_price: null, last_at: at };
+      } : { src: "past", product_name: x.product_name, cat_no: x.cat_no, brand: x.brand || "", size: "", product_group: "", storage_temp: x.storage_temp, exp_type: "", last_price: null, last_at: at };
     });
     return { results };
   }
@@ -963,6 +963,7 @@ ${ctx.appUrl}` });
         product_name: name,
         cat_no: cat,
         cat_no_norm: catNorm(cat),
+        brand: String(x.brand || "").trim().slice(0, 100),
         storage_temp: ["RT", "4C", "-20C", "-80C", "-196C"].includes(x.storage_temp) ? x.storage_temp : "",
         ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || "")) ? x.ordered_at : "",
         source: String(x.source || "").slice(0, 100)

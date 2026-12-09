@@ -304,12 +304,12 @@ export function OrderRequest() {
                   onChange={(e) => { set('product_name', e.target.value); setPastPick(null); setAcOpen(true); }} onFocus={() => setAcOpen(true)} onBlur={() => setTimeout(() => setAcOpen(false), 150)} />
                 {acOpen && past.length > 0 && (
                   <div className="ac-list" role="listbox">
-                    <div className="small muted" style={{ padding: '4px 10px' }}>이전 주문에서 찾음 · 같은 품목은 가장 최근 주문 기준 · 예전 주문 목록에서 고르면 품목명 · Cat# · 보관 온도만 채워집니다</div>
+                    <div className="small muted" style={{ padding: '4px 10px' }}>이전 주문에서 찾음 · 같은 품목은 가장 최근 주문 기준 · 예전 주문 목록에서 고르면 품목명 · Cat# · Brand · 보관 온도가 채워집니다</div>
                     {past.map((g, i) => (
                       <button key={i} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => {
                         if (g.src === 'past') {
-                          // 예전 주문 목록: 품목명 · Cat# · 보관 온도만
-                          setF((x) => ({ ...x, product_name: g.product_name, cat_no: g.cat_no, storage_temp: g.storage_temp || x.storage_temp }));
+                          // 예전 주문 목록: 품목명 · Cat# · Brand · 보관 온도만
+                          setF((x) => ({ ...x, product_name: g.product_name, cat_no: g.cat_no, brand: g.brand || x.brand, storage_temp: g.storage_temp || x.storage_temp }));
                           setPastPick(null);
                         } else {
                           setF((x) => ({ ...x, product_name: g.product_name, cat_no: g.cat_no, brand: g.brand, size: g.size, product_group: g.product_group || x.product_group, storage_temp: g.storage_temp || x.storage_temp, exp_type: g.exp_type || x.exp_type }));

@@ -113,7 +113,7 @@ describe('예전 주문 목록', () => {
     expect(() => env.as('u_member')('past.import', { items })).toThrow();
     const m = env.as('u_member');
     const hit = m('pastLookup', { q: 'LS015' }).results[0];
-    expect(hit).toMatchObject({ src: 'past', product_name: 'Trypsin-EDTA', cat_no: 'LS015-10', storage_temp: 'RT', brand: '', size: '' });
+    expect(hit).toMatchObject({ src: 'past', product_name: 'Trypsin-EDTA', cat_no: 'LS015-10', storage_temp: 'RT', brand: 'Welgene', size: '' });
     // 앱에서 같은 Cat#를 더 최근에 요청하면 그 주문이 나온다
     m('cart.add', { kind: 'personal', site_id: 'site_20', team_id: 'team_1', product_name: 'DMEM new', cat_no: '11965-092', size: '1 L', quantity: 1, storage_temp: '-20C', brand: 'Gibco', product_group: 'Medium', exp_type: 'Cell culture', note: '-' });
     m('order.submit', {});
