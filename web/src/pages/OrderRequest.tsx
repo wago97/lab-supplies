@@ -306,6 +306,7 @@ export function OrderRequest() {
               <Field label="과제 태그 · 선택"><Sel value={f.project_tag} onChange={(v) => set('project_tag', v)} options={opts('project_tag').map((o) => o.label)} empty="없음" /></Field>
               <Field label="보관 온도 · 선택">
                 <select className="select" value={f.storage_temp} onChange={(e) => set('storage_temp', e.target.value as Temp)}>
+                  <option value="" disabled hidden>보관 온도 고르기</option>
                   {TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}
                 </select>
               </Field>

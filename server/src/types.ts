@@ -6,6 +6,8 @@ export type Enrollment = 'enrolled' | 'graduated';
 export interface User {
   id: string; name: string; email: string; roles: AdminRole[]; team_id: string; work_site_id: string;
   enrollment: Enrollment; active: boolean; registered_by: string; registered_at: string; last_login_at: string;
+  /** 지운 사용자: 목록에서 빠지고 로그인할 수 없지만, 지난 기록의 이름을 위해 줄은 남긴다 */
+  deleted_at?: string;
 }
 export interface Team { id: string; name: string; lead_user_id: string; lead2_user_id?: string; active: boolean; sort_order: number }
 /** 팀장 목록 (최대 2명) */
@@ -185,7 +187,7 @@ export interface MeResponse {
   places: StoragePlace[];
   rounds: Round[];
   options: OptionRow[];
-  directory: { id: string; name: string; team_id: string; work_site_id: string; email?: string }[];
+  directory: { id: string; name: string; team_id: string; work_site_id: string; email?: string; off?: boolean }[];
   emailQuota: number;
   quickReasons: QuickReason[];
   delegations: ApprovalDelegate[];

@@ -39,9 +39,10 @@ export const TEMP: Record<string, { label: string; long: string; bg: string; fg:
   '-20C': { label: '−20℃', long: '−20℃ 냉동', bg: '#E9E6F8', fg: '#3F2D8F' },
   '-80C': { label: '−80℃', long: '−80℃', bg: '#001871', fg: '#FFFFFF' },
   '-196C': { label: '−196℃', long: '−196℃', bg: '#0B2B3F', fg: '#FFFFFF' },
-  '': { label: '모름', long: '모름', bg: '#F1EEE6', fg: '#5E5646' },
+  '': { label: '미지정', long: '미지정', bg: '#F1EEE6', fg: '#5E5646' },
 };
-export const TEMP_OPTIONS: Temp[] = ['RT', '4C', '-20C', '-80C', '-196C', ''];
+/** 고를 수 있는 보관 온도 (5가지). 비어 있는 옛 기록은 '미지정'으로만 표시 */
+export const TEMP_OPTIONS: Temp[] = ['RT', '4C', '-20C', '-80C', '-196C'];
 
 export const SOURCE: Record<RefSource, { label: string; bg: string; fg: string; note: string }> = {
   admin: { label: '행정 업데이트', bg: '#E9E6F8', fg: '#3F2D8F', note: '행정담당자가 새로 넣은 가격' },

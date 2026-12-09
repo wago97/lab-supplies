@@ -1,7 +1,8 @@
 // 설정: 팀 · 사이트 · 보관 장소 · 차수 · 업체 · 선택 항목 · 자주 주문 기준 · 이메일 기본값 · 사용자
 import type { Ctx } from '../ctx';
 import type { AdminRole, AppSettings, OptionType, Temp, User } from '../types';
-import { fail, kstIso, newId, num } from '../util';
+import { teamLeads } from '../types';
+import { fail, kstDate, kstIso, newId, num } from '../util';
 import { getSettings, requireAdmin, requireSiteAdmin } from './common';
 import { audit } from '../domain/audit';
 
@@ -169,6 +170,7 @@ function upsertUser(ctx: Ctx, p: any): User {
     name, email, team_id: s(p.team_id), work_site_id: s(p.work_site_id),
     enrollment: p.enrollment === 'graduated' ? ('graduated' as const) : ('enrolled' as const),
     active: p.active !== false,
+    deleted_at: '',
   };
   const dup = ctx.db.all('users').find((u) => u.email.toLowerCase() === email && u.id !== p.id);
   if (p.id) {
@@ -197,6 +199,34 @@ export function userBulk(ctx: Ctx, p: any) {
   if (!rows.length) fail('bad_input', '등록할 사람이 없습니다.');
   if (rows.length > 200) fail('bad_input', '한 번에 200명까지 등록할 수 있습니다.');
   return { users: rows.map((r) => upsertUser(ctx, r)) };
+}
+
+/** 사용자 지우기: 목록에서 빼고 로그인을 막는다. 지난 주문 · 보관 기록의 이름은 그대로 보인다. 같은 이메일로 다시 등록하면 되살아난다 */
+export function userRemove(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const ids: string[] = Array.isArray(p.ids) ? p.ids : p.id ? [p.id] : [];
+  if (!ids.length) fail('bad_input', '지울 사람을 고르세요.');
+  const today = kstDate(ctx.now);
+  const problems: string[] = [];
+  const list = ids.map((id) => ctx.db.get('users', id) || fail('not_found', '사용자를 찾을 수 없습니다.'));
+  for (const u of list) {
+    const why: string[] = [];
+    if (u.id === ctx.user.id) why.push('본인');
+    if ((u.roles || []).length) why.push('행정담당자 · 사이트 관리자 역할');
+    ctx.db.all('teams').filter((t) => t.active && teamLeads(t).includes(u.id)).forEach((t) => why.push(`${t.name} 팀장`));
+    ctx.db.all('sites').filter((s) => s.active && s.manager_user_id === u.id).forEach((s) => why.push(`${s.name} 공용물품 관리자`));
+    ctx.db.all('sites').filter((s) => s.active && s.head_user_id === u.id).forEach((s) => why.push(`${s.name} 동장`));
+    if (ctx.db.all('approval_delegates').some((d) => !d.revoked_at && d.ends_on >= today && (d.approver_id === u.id || d.delegate_id === u.id))) why.push('승인 대리 지정');
+    if (why.length) problems.push(`${u.name}: ${why.join(', ')}`);
+  }
+  if (problems.length) fail('bad_input', `먼저 다른 사람으로 바꾸거나 해제한 뒤 지울 수 있습니다. ${problems.join(' / ')}`);
+  const at = kstIso(ctx.now);
+  return {
+    users: list.map((u) => {
+      audit(ctx, 'user', u.id, 'delete', u.email, '');
+      return ctx.db.update('users', u.id, { active: false, deleted_at: at });
+    }),
+  };
 }
 
 const ROLES: AdminRole[] = ['site_admin', 'admin_officer'];

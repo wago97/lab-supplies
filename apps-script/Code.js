@@ -388,7 +388,8 @@ ${ctx.appUrl}` });
       active: "b",
       registered_by: "s",
       registered_at: "s",
-      last_login_at: "s"
+      last_login_at: "s",
+      deleted_at: "s"
     },
     teams: { id: "s", name: "s", lead_user_id: "s", active: "b", sort_order: "n", lead2_user_id: "s" },
     sites: { id: "s", name: "s", manager_user_id: "s", head_user_id: "s", ship_label: "s", hint: "s", active: "b", sort_order: "n" },
@@ -1961,7 +1962,8 @@ ${ctx.appUrl}` });
       team_id: s(p.team_id),
       work_site_id: s(p.work_site_id),
       enrollment: p.enrollment === "graduated" ? "graduated" : "enrolled",
-      active: p.active !== false
+      active: p.active !== false,
+      deleted_at: ""
     };
     const dup = ctx.db.all("users").find((u2) => u2.email.toLowerCase() === email && u2.id !== p.id);
     if (p.id) {
@@ -1992,6 +1994,32 @@ ${ctx.appUrl}` });
     if (!rows.length) fail("bad_input", "등록할 사람이 없습니다.");
     if (rows.length > 200) fail("bad_input", "한 번에 200명까지 등록할 수 있습니다.");
     return { users: rows.map((r) => upsertUser(ctx, r)) };
+  }
+  function userRemove(ctx, p) {
+    requireAdmin(ctx);
+    const ids = Array.isArray(p.ids) ? p.ids : p.id ? [p.id] : [];
+    if (!ids.length) fail("bad_input", "지울 사람을 고르세요.");
+    const today = kstDate(ctx.now);
+    const problems = [];
+    const list4 = ids.map((id) => ctx.db.get("users", id) || fail("not_found", "사용자를 찾을 수 없습니다."));
+    for (const u of list4) {
+      const why = [];
+      if (u.id === ctx.user.id) why.push("본인");
+      if ((u.roles || []).length) why.push("행정담당자 · 사이트 관리자 역할");
+      ctx.db.all("teams").filter((t) => t.active && teamLeads(t).includes(u.id)).forEach((t) => why.push(`${t.name} 팀장`));
+      ctx.db.all("sites").filter((s2) => s2.active && s2.manager_user_id === u.id).forEach((s2) => why.push(`${s2.name} 공용물품 관리자`));
+      ctx.db.all("sites").filter((s2) => s2.active && s2.head_user_id === u.id).forEach((s2) => why.push(`${s2.name} 동장`));
+      if (ctx.db.all("approval_delegates").some((d) => !d.revoked_at && d.ends_on >= today && (d.approver_id === u.id || d.delegate_id === u.id))) why.push("승인 대리 지정");
+      if (why.length) problems.push(`${u.name}: ${why.join(", ")}`);
+    }
+    if (problems.length) fail("bad_input", `먼저 다른 사람으로 바꾸거나 해제한 뒤 지울 수 있습니다. ${problems.join(" / ")}`);
+    const at = kstIso(ctx.now);
+    return {
+      users: list4.map((u) => {
+        audit(ctx, "user", u.id, "delete", u.email, "");
+        return ctx.db.update("users", u.id, { active: false, deleted_at: at });
+      })
+    };
   }
   var ROLES = ["site_admin", "admin_officer"];
   function userRoles(ctx, p) {
@@ -2563,7 +2591,8 @@ ${ctx.appUrl}` });
     "settings.save": W(settingsSave),
     "user.save": W(userSave),
     "user.bulk": W(userBulk),
-    "user.roles": W(userRoles)
+    "user.roles": W(userRoles),
+    "user.remove": W(userRemove)
   };
   function bootstrap(ctx) {
     const admin = isAdminish(ctx.scope);
@@ -2582,7 +2611,8 @@ ${ctx.appUrl}` });
         name: u.name,
         team_id: u.team_id,
         work_site_id: u.work_site_id,
-        ...admin ? { email: u.email } : {}
+        ...admin ? { email: u.email } : {},
+        ...u.active ? {} : { off: true }
       })),
       emailQuota: emailQuota(ctx),
       quickReasons: ctx.db.all("quick_reasons").filter((r) => r.active).sort((a, b) => a.sort_order - b.sort_order),

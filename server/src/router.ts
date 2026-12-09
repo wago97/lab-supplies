@@ -122,6 +122,7 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   'user.save': W(settings.userSave),
   'user.bulk': W(settings.userBulk),
   'user.roles': W(settings.userRoles),
+  'user.remove': W(settings.userRemove),
 };
 
 export function bootstrap(ctx: Ctx): MeResponse {
@@ -137,7 +138,7 @@ export function bootstrap(ctx: Ctx): MeResponse {
     rounds: ctx.db.all('order_rounds').slice().sort((a, b) => a.deadline_at.localeCompare(b.deadline_at)),
     options: byOrder(ctx.db.all('options')),
     directory: ctx.db.all('users').filter((u) => u.active || admin).map((u) => ({
-      id: u.id, name: u.name, team_id: u.team_id, work_site_id: u.work_site_id, ...(admin ? { email: u.email } : {}),
+      id: u.id, name: u.name, team_id: u.team_id, work_site_id: u.work_site_id, ...(admin ? { email: u.email } : {}), ...(u.active ? {} : { off: true }),
     })),
     emailQuota: emailQuota(ctx),
     quickReasons: ctx.db.all('quick_reasons').filter((r) => r.active).sort((a, b) => a.sort_order - b.sort_order),

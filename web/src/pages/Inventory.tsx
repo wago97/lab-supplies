@@ -361,7 +361,7 @@ function EditDialog({ r, siteId, onClose }: { r?: InventoryItem; siteId?: string
             </select></label>
           {F('location2', '세부 위치')}
           <label className="field"><span className="lbl">보관 온도</span>
-            <select className="select" value={v.storage_temp} onChange={(e) => setV({ ...v, storage_temp: e.target.value as Temp })}>{TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}</select></label>
+            <select className="select" value={v.storage_temp} onChange={(e) => setV({ ...v, storage_temp: e.target.value as Temp })}>{!v.storage_temp && <option value="" disabled>온도 선택</option>}{TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}</select></label>
         </div>
         <div className="acts"><button className="btn ghost" onClick={onClose}>취소</button><button className="btn primary" disabled={!r && !v.product_name.trim()} onClick={save}>저장</button></div>
       </div>

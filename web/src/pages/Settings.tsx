@@ -13,7 +13,7 @@ import { teamLeads } from '../../../server/src/types';
 function UserSelect({ value, onChange, label, teamId, siteId, emptyLabel, exclude }: { value: string; onChange: (v: string) => void; label: string; teamId?: string; siteId?: string; emptyLabel?: string; exclude?: string }) {
   const { me, teamName, siteName } = useSession();
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
-  const all = me.directory.slice().sort(byName).filter((u) => !exclude || u.id !== exclude);
+  const all = me.directory.slice().sort(byName).filter((u) => (!exclude || u.id !== exclude) && (!u.off || u.id === value));
   // 팀장은 팀으로, 공용물품 관리자 · 동장은 근무 사이트로 나눠 같은 곳 사람을 위에 보여 준다
   const group = teamId !== undefined ? { of: (u: (typeof all)[number]) => u.team_id === teamId, here: '이 팀', there: '다른 팀', tag: (u: (typeof all)[number]) => teamName(u.team_id) || '팀 없음' }
     : siteId !== undefined ? { of: (u: (typeof all)[number]) => u.work_site_id === siteId, here: '이 사이트 근무', there: '다른 사이트 (지금 지정된 사람)', tag: (u: (typeof all)[number]) => siteName(u.work_site_id) || '사이트 없음' }
@@ -152,13 +152,13 @@ function Sites() {
                       {places.map((p) => (
                         <div key={p.id} className="row">
                           <span style={{ minWidth: 200 }}>{p.name}</span>
-                          <select className="select sm" style={{ width: 'auto' }} value={p.temp} aria-label="보관 온도" onChange={(e) => act('place.save', { ...p, temp: e.target.value }, '저장했습니다')}>{TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}</select>
+                          <select className="select sm" style={{ width: 'auto' }} value={p.temp} aria-label="보관 온도" onChange={(e) => act('place.save', { ...p, temp: e.target.value }, '저장했습니다')}>{!p.temp && <option value="" disabled>온도 선택</option>}{TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}</select>
                           <button className="btn ghost sm" onClick={() => confirm({ title: '보관 장소를 지울까요?', lines: [p.name], irreversible: true, run: () => act('place.remove', { id: p.id }, '지웠습니다') })}>지우기</button>
                         </div>
                       ))}
                       <div className="row">
                         <input className="input sm" style={{ maxWidth: 240 }} placeholder="예: 셀룸 R8-1" value={newPlace.name} onChange={(e) => setNewPlace({ ...newPlace, name: e.target.value })} />
-                        <select className="select sm" style={{ width: 'auto' }} value={newPlace.temp} onChange={(e) => setNewPlace({ ...newPlace, temp: e.target.value as Temp })}>{TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}</select>
+                        <select className="select sm" style={{ width: 'auto' }} value={newPlace.temp} onChange={(e) => setNewPlace({ ...newPlace, temp: e.target.value as Temp })}>{!newPlace.temp && <option value="" disabled>온도 선택</option>}{TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}</select>
                         <button className="btn outline sm" disabled={!newPlace.name.trim()} onClick={() => act('place.save', { site_id: s.id, ...newPlace }, '추가했습니다').then(() => setNewPlace({ name: '', temp: 'RT' }))}>+ 보관 장소 추가</button>
                       </div>
                     </div>
@@ -320,7 +320,28 @@ function UsersSection() {
       setFileMsg(`${f.name}을(를) 읽었습니다. 아래 미리보기를 확인하고 등록을 누르세요.`);
     } catch { setFileMsg('읽지 못했습니다: 파일이 열려 있거나 손상되었을 수 있습니다.'); }
   };
-  const users = (q.data?.users || []).slice().sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
+  const users = (q.data?.users || []).filter((u) => !u.deleted_at).sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
+  const blocker = (u: User) => [
+    u.id === me.user.id ? '본인' : '',
+    (u.roles || []).length ? '역할(사용자 · 역할 지정)' : '',
+    ...me.teams.filter((t) => t.active && teamLeads(t).includes(u.id)).map((t) => `${t.name} 팀장`),
+    ...me.sites.filter((x) => x.active && x.manager_user_id === u.id).map((x) => `${x.name} 공용물품 관리자`),
+    ...me.sites.filter((x) => x.active && x.head_user_id === u.id).map((x) => `${x.name} 동장`),
+  ].filter(Boolean);
+  const remove = (list: User[]) => {
+    const bad = list.filter((u) => blocker(u).length);
+    if (bad.length) {
+      confirm({ title: '먼저 맡은 일을 바꿔 주세요', lines: [...bad.map((u) => `${u.name}: ${blocker(u).join(', ')}`), '팀장 · 공용물품 관리자 · 동장은 위의 팀 관리 · 사이트에서, 역할은 사용자 · 역할 지정에서 다른 사람으로 바꾸거나 뺀 뒤 지울 수 있습니다.'], confirmLabel: '알겠습니다', run: () => Promise.resolve() });
+      return;
+    }
+    confirm({
+      title: list.length > 1 ? `${list.length}명을 사용자 목록에서 지울까요?` : `${list[0].name}을(를) 사용자 목록에서 지울까요?`,
+      lines: [...list.map((u) => `${u.name} · ${u.email}${u.enrollment === 'graduated' ? ' · 졸업' : ''}`), '지우면 목록에서 사라지고 로그인할 수 없습니다. 지난 주문 · 보관 기록에 남은 이름은 그대로 보입니다.', '실수로 지웠으면 같은 이메일로 다시 등록하면 됩니다.'],
+      irreversible: true,
+      run: () => act('user.remove', { ids: list.map((u) => u.id) }, `${list.length}명을 지웠습니다`),
+    });
+  };
+  const graduates = users.filter((u) => u.enrollment === 'graduated');
   const notYet = users.filter((u) => u.active && !u.last_login_at).length;
   // 이름은 띄어쓰기 · 대소문자 · &/+ 차이를 무시하고 맞춘다. 옛 이름(시클리드)도 받아 준다
   const norm = (v: string) => v.toLowerCase().replace(/['’]s\b/g, '').replace(/&/g, '+').replace(/[\s'’`.·-]/g, '').replace(/s$/, '');
@@ -345,7 +366,7 @@ function UsersSection() {
     confirm({ title, lines: [`${u.name} · ${u.email}`, line], run: () => act('user.save', { ...u, ...v }, '저장했습니다') });
 
   return (
-    <Section title="사용자 등록" tag="로그인 허용 목록" desc={`여기에 등록한 이메일로만 로그인할 수 있습니다. 등록과 로그인 막기는 행정담당자와 사이트 관리자가 합니다. 역할 지정은 사이트 관리자가 합니다.${notYet ? ` 아직 로그인 안 한 사람 ${notYet}명` : ''}`}>
+    <Section title="사용자 등록" tag="로그인 허용 목록" desc={`여기에 등록한 이메일로만 로그인할 수 있습니다. 등록 · 로그인 막기 · 지우기는 행정담당자와 사이트 관리자가 합니다. 졸업한 사람은 ‘지우기’로 목록에서 뺄 수 있고, 지난 기록의 이름은 남습니다. 역할 지정은 사이트 관리자가 합니다.${notYet ? ` 아직 로그인 안 한 사람 ${notYet}명` : ''}`}>
       <div className="form-grid" style={{ alignItems: 'end' }}>
         <label className="field"><span className="lbl">이메일</span><input className="input" type="email" placeholder="등록할 이메일 주소" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
         <label className="field"><span className="lbl">이름</span><input className="input" placeholder="이름" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
@@ -356,7 +377,7 @@ function UsersSection() {
       </div>
       <div className="tbl-wrap" style={{ margin: '0 -24px' }}>
         <table className="tbl" style={{ minWidth: 1000 }}>
-          <thead><tr><th>이름</th><th>이메일</th><th>팀</th><th>근무 사이트</th><th>구분</th><th>등록</th><th>상태</th><th>관리</th></tr></thead>
+          <thead><tr><th>이름</th><th>이메일</th><th>팀</th><th>근무 사이트</th><th>구분</th><th>등록</th><th>상태</th><th>관리 {graduates.length > 0 && <button className="link-btn" style={{ marginLeft: 8, color: '#B42318' }} onClick={() => remove(graduates)}>졸업 {graduates.length}명 모두 지우기</button>}</th></tr></thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id} style={!u.active ? { color: '#5E6273' } : undefined}>
@@ -367,7 +388,8 @@ function UsersSection() {
                 <td><button className="link-btn" onClick={() => update(u, { enrollment: u.enrollment === 'graduated' ? 'enrolled' : 'graduated' }, '구분을 바꿀까요?', u.enrollment === 'graduated' ? '졸업 → 재학' : '재학 → 졸업')}>{u.enrollment === 'graduated' ? '졸업' : '재학'}</button></td>
                 <td className="small muted">{mmdd(u.registered_at)}{u.registered_by && u.registered_by !== 'setup' ? ` · ${name(u.registered_by)}` : ''}</td>
                 <td>{!u.active ? <Tag bg="#FBE3E0" fg="#9E1F17">로그인 막힘</Tag> : u.last_login_at ? <Tag bg="#DDF1E5" fg="#145C36">로그인 가능</Tag> : <Tag>아직 로그인 안 함</Tag>}</td>
-                <td>{u.id !== me.user.id && <button className="btn ghost sm" onClick={() => update(u, { active: !u.active }, u.active ? '로그인을 막을까요?' : '로그인을 다시 허용할까요?', u.active ? '바로 로그아웃되고 다시 들어올 수 없습니다. 주문 기록은 그대로 남습니다.' : '다시 로그인할 수 있게 됩니다.')}>{u.active ? '로그인 막기' : '다시 허용'}</button>}</td>
+                <td>{u.id !== me.user.id && <button className="btn ghost sm" onClick={() => update(u, { active: !u.active }, u.active ? '로그인을 막을까요?' : '로그인을 다시 허용할까요?', u.active ? '바로 로그아웃되고 다시 들어올 수 없습니다. 주문 기록은 그대로 남습니다.' : '다시 로그인할 수 있게 됩니다.')}>{u.active ? '로그인 막기' : '다시 허용'}</button>}
+                  {u.id !== me.user.id && <button className="btn ghost sm" style={{ color: '#B42318' }} onClick={() => remove([u])}>지우기</button>}</td>
               </tr>
             ))}
           </tbody>

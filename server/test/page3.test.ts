@@ -188,3 +188,19 @@ describe('팀장 두 명', () => {
     expect([env.db.get('teams', 'team_1')!.lead_user_id, env.db.get('teams', 'team_1')!.lead2_user_id]).toEqual(['u_mgr', '']);
   });
 });
+
+describe('사용자 지우기', () => {
+  it('맡은 일이 있으면 막고, 지우면 로그인 불가 · 다시 등록하면 되살아남', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    expect(() => off('user.remove', { ids: ['u_lead'] })).toThrow(/팀장/);
+    off('user.remove', { ids: ['u_member'] });
+    const u = env.db.get('users', 'u_member')!;
+    expect(u.active).toBe(false);
+    expect(u.deleted_at).not.toBe('');
+    expect(() => env.as('u_member')('me')).toThrow();
+    off('user.save', { name: '김연구', email: u.email, team_id: 'team_1', work_site_id: 'site_20' });
+    const back = env.db.get('users', 'u_member')!;
+    expect([back.active, back.deleted_at]).toEqual([true, '']);
+  });
+});
