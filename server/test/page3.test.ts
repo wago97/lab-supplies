@@ -256,3 +256,20 @@ describe('주문장으로 재고 채우기 (다시 올리기)', () => {
     expect([r.quantity, r.storage_temp, r.last_received_at.slice(0, 10)]).toEqual([5, 'RT', '2026-11-20']);
   });
 });
+
+describe('남은 수량 바로 적기', () => {
+  it('줄이면 내 소모(되돌리기 가능), 늘리기는 관리 역할, low면 거의 떨어짐', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    off('inventory.import', { items: [{ site_id: 'site_20', product_name: 'blue tip', cat_no: 'T-1000-B', quantity: 5 }] });
+    const id = env.db.all('inventory_items').find((x) => x.cat_no === 'T-1000-B')!.id;
+    const m = env.as('u_member');
+    m('inventory.remain', { id, qty: 2, low: true });
+    const r = env.db.get('inventory_items', id)!;
+    expect([r.quantity, r.low_by]).toEqual([2, 'u_member']);
+    expect(env.db.all('inventory_usages').find((u) => u.inventory_item_id === id)!.quantity).toBe(3);
+    expect(() => m('inventory.remain', { id, qty: 4 })).toThrow(/되돌리세요/);
+    off('inventory.remain', { id, qty: 4 });
+    expect(env.db.get('inventory_items', id)!.quantity).toBe(4);
+  });
+});

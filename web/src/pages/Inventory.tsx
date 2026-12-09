@@ -1,5 +1,5 @@
 import { catNorm } from '../../../server/src/domain/catNorm';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
@@ -144,10 +144,28 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
       lines: [r.product_name, `남은 ${r.quantity}개를 모두 소모 처리하고 ‘재고 소진’으로 바꿉니다.`, '재고 소진 목록에서 ‘주문 담기’로 바로 다시 주문할 수 있습니다. 잘못 눌렀으면 아래 내역에서 되돌리세요.'],
       run: () => act('inventory.use', { id: r.id, qty: r.quantity }, '재고 소진으로 바꿨습니다'),
     });
+  /** 수량 칸에서 바로 고치기: 줄이면 내 소모로 기록(되돌리기 가능), 늘리기는 관리 역할 */
+  const saveQty = (r: InventoryItem, q: number) => {
+    if (q > r.quantity && !canManage) { toast('수량을 늘리는 것은 공용물품 관리자 · 동장 · 행정담당자가 합니다. 잘못 뺐으면 아래 ‘내가 소모 처리한 내역’에서 되돌리세요.', true); return Promise.resolve(false); }
+    return act('inventory.remain', { id: r.id, qty: q }, `${r.product_name} · 수량 ${r.quantity} → ${q}${q === 0 ? ' (재고 소진)' : ''}`).then(() => true).catch(() => false);
+  };
+  /** 남은 수량 적기 — '거의 떨어짐'이면 신고도 함께 */
+  const askRemaining = (r: InventoryItem, low: boolean) =>
+    confirm({
+      title: low ? '거의 떨어졌나요? 지금 남은 수량을 적어 주세요' : '지금 남은 수량을 적어 주세요',
+      lines: [r.product_name, `${siteName(siteId)} · ${placeText(me, r)} · 지금 기록된 수량 ${r.quantity}${r.size ? ` (${r.size})` : ''}`,
+        ...(low ? ['‘주문 필요’로 표시되어 목록 위쪽에 모이고, 입고되면 표시가 지워집니다.'] : [])],
+      qty: {
+        label: '남은 수량', initial: low ? Math.min(r.quantity, 1) : r.quantity, min: 0, max: canManage ? 9999 : r.quantity,
+        after: (n) => n === r.quantity ? '수량은 그대로 둡니다' : n < r.quantity ? `${r.quantity} → ${n} (${r.quantity - n}개 소모로 기록, 되돌릴 수 있음)${n === 0 ? ' · 재고 소진' : ''}` : `${r.quantity} → ${n} (관리 역할 수량 조정)`,
+      },
+      confirmLabel: low ? '거의 떨어짐 표시' : '저장',
+      run: (res) => act('inventory.remain', { id: r.id, qty: res.qty, low }, low ? `${r.product_name} · 거의 떨어짐 (남은 ${res.qty})` : `${r.product_name} · 남은 수량 ${res.qty}`),
+    });
   const toggleLow = (r: InventoryItem) =>
     r.low_at
       ? act('inventory.low', { id: r.id, on: false }, '‘거의 떨어짐’ 신고를 취소했습니다')
-      : act('inventory.low', { id: r.id, on: true }, `${r.product_name} · 거의 떨어짐으로 표시했습니다 (주문 필요)`);
+      : askRemaining(r, true);
   const undo = (u: InventoryUsage) => {
     const r = rows.find((x) => x.id === u.inventory_item_id);
     confirm({
@@ -275,7 +293,9 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
                       <td className="mono small">{r.cat_no}</td>
                       <td>{r.size || <span className="muted">미입력</span>}</td>
                       <td><span className="tag5" style={r.category ? { background: '#EEF2FA', color: '#1E2F66' } : { background: '#F1EEE6', color: '#5E5646' }}>{r.category || '미분류'}</span><div className="sub">{r.exp_category}</div></td>
-                      <td className="num" style={{ fontWeight: 700, color: zero ? '#9E1F17' : low ? '#7A4D00' : undefined }}>{r.quantity}</td>
+                      <td className="num" style={{ fontWeight: 700, color: zero ? '#9E1F17' : low ? '#7A4D00' : undefined }}>
+                        {audit ? r.quantity : <QtyCell r={r} canManage={canManage} onSave={(q) => saveQty(r, q)} />}
+                      </td>
                       <td><TempChip temp={r.storage_temp} /></td>
                       <td className="small">{placeText(me, r)}</td>
                       <td className="nowrap">
@@ -386,5 +406,28 @@ function EditDialog({ r, siteId, onClose }: { r?: InventoryItem; siteId?: string
         <div className="acts"><button className="btn ghost" onClick={onClose}>취소</button><button className="btn primary" disabled={!r && !v.product_name.trim()} onClick={save}>저장</button></div>
       </div>
     </div>
+  );
+}
+
+/** 수량 칸: 숫자를 바로 고치고 Enter(또는 칸 밖을 누르면) 저장, Esc는 취소 */
+function QtyCell({ r, canManage, onSave }: { r: InventoryItem; canManage: boolean; onSave: (q: number) => Promise<boolean> }) {
+  const [v, setV] = useState(String(r.quantity));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setV(String(r.quantity)), [r.quantity]);
+  const commit = async () => {
+    const q = Number(v);
+    if (v.trim() === '' || !Number.isInteger(q) || q < 0) { setV(String(r.quantity)); return; }
+    if (q === r.quantity) return;
+    setBusy(true);
+    const ok = await onSave(q);
+    setBusy(false);
+    if (!ok) setV(String(r.quantity));
+  };
+  return (
+    <input className="input sm num" style={{ width: 64, fontWeight: 700, color: 'inherit', textAlign: 'right' }} inputMode="numeric"
+      aria-label={`${r.product_name} 수량`} title={canManage ? '숫자를 고치고 Enter' : '남은 수량으로 줄이고 Enter (늘리기는 관리 역할)'}
+      value={v} disabled={busy} onChange={(e) => setV(e.target.value.replace(/[^\d]/g, ''))}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } if (e.key === 'Escape') { setV(String(r.quantity)); (e.target as HTMLInputElement).blur(); } }}
+      onBlur={commit} />
   );
 }

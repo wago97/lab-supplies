@@ -177,3 +177,21 @@ export function importStock(ctx: Ctx, p: any) {
   audit(ctx, 'inventory', 'import', 'import', '', `${added} added · ${updated} updated · ${skipped} skipped`);
   return { added, updated, skipped };
 }
+
+/** 남은 수량 적기 (누구나 줄이기 · 늘리기는 관리 역할). low면 '거의 떨어짐'도 함께 표시.
+ *  줄인 만큼은 내 소모로 기록되어 '내가 소모 처리한 내역'에서 되돌릴 수 있다 */
+export function setRemaining(ctx: Ctx, p: any) {
+  let inv = ctx.db.get('inventory_items', String(p.id)) || fail('not_found', '재고 항목을 찾을 수 없습니다.');
+  const q = num(p.qty);
+  if (q === null || q < 0 || !Number.isInteger(q)) fail('bad_input', '남은 수량은 0 이상의 정수로 적어 주세요.');
+  if (q! < inv.quantity) {
+    useStock(ctx, inv.id, inv.quantity - q!);
+  } else if (q! > inv.quantity) {
+    if (!canManage(ctx, inv.site_id)) fail('forbidden', '수량을 늘리는 것은 공용물품 관리자 · 동장 · 행정담당자가 합니다. 잘못 뺐으면 아래 ‘내가 소모 처리한 내역’에서 되돌리세요.');
+    audit(ctx, 'inventory', inv.id, 'adjust', String(inv.quantity), String(q), 'remaining');
+    setStockQty(ctx, inv, q!);
+  }
+  inv = ctx.db.get('inventory_items', inv.id)!;
+  if (p.low) inv = ctx.db.update('inventory_items', inv.id, { low_at: kstIso(ctx.now), low_by: ctx.user.id });
+  return { inventory: inv };
+}
