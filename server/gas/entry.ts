@@ -39,7 +39,10 @@ function verifyIdToken(idToken: string): string | null {
 }
 
 function env(): Env {
-  return { db: new SheetsDb(), mailer, sessions, verifyIdToken, now: () => new Date(), appUrl: props().getProperty('APP_URL') || '' };
+  const db = new SheetsDb();
+  // 로그인 확인 · 권한 계산에 쓰는 탭을 한 번에 미리 읽어 둔다
+  db.prefetch();
+  return { db, mailer, sessions, verifyIdToken, now: () => new Date(), appUrl: props().getProperty('APP_URL') || '' };
 }
 
 function json(o: unknown) {

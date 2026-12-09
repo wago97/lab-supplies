@@ -23,12 +23,43 @@ const CACHE_TTL = 21_600; // 6시간 (CacheService 최대)
 const CHUNK = 90_000;
 /** 줄만 쌓이고 거의 읽지 않는 탭: 저장 때 캐시를 다시 쓰지 않는다 */
 const APPEND_DROP: TableName[] = ['audit_logs', 'notifications'];
+/** 거의 모든 요청이 읽는 작은 탭들 (로그인 확인 · 권한 · 머리글 정보) */
+const PREFETCH: TableName[] = ['users', 'teams', 'sites', 'approval_delegates', 'settings', 'storage_places', 'order_rounds', 'options', 'quick_reasons', 'email_log', 'order_items', 'quotes', 'inventory_items', 'inbox'];
 
 export class SheetsDb implements Db {
   private ss = SpreadsheetApp.getActiveSpreadsheet();
   private cache = CacheService.getScriptCache();
   private state = new Map<TableName, TableState>();
   private inTx = false;
+  /** 한 번에 미리 읽어 둔 캐시 (같은 요청 · 같은 잠금 구간 안에서만 씀) */
+  private pre = new Map<TableName, Cached | null>();
+
+  /** 자주 쓰는 탭의 캐시를 CacheService 호출 2번으로 한꺼번에 읽어 둔다 */
+  prefetch(tables: TableName[] = PREFETCH) {
+    const want = tables.filter((t) => !this.pre.has(t) && !this.st(t).rows);
+    if (!want.length) return;
+    try {
+      const vers = this.cache.getAll(want.map((t) => `v:${t}`));
+      const plan: { t: TableName; keys: string[] }[] = [];
+      for (const t of want) {
+        const ver = vers[`v:${t}`];
+        if (!ver) { this.pre.set(t, null); continue; }
+        const [v, n] = ver.split(':');
+        plan.push({ t, keys: Array.from({ length: Number(n) }, (_, i) => `d:${t}:${v}:${i}`) });
+      }
+      if (!plan.length) return;
+      const got = this.cache.getAll(plan.flatMap((x) => x.keys));
+      for (const { t, keys } of plan) {
+        if (keys.some((k) => got[k] === undefined || got[k] === null)) { this.pre.set(t, null); continue; }
+        try {
+          const c = JSON.parse(keys.map((k) => got[k]).join(''));
+          this.pre.set(t, c && Array.isArray(c.r) && Array.isArray(c.h) ? c : null);
+        } catch { this.pre.set(t, null); }
+      }
+    } catch {
+      // 미리 읽기는 실패해도 괜찮다: 탭마다 따로 읽는다
+    }
+  }
 
   private sheet(t: TableName): GoogleAppsScript.Spreadsheet.Sheet {
     const sh = this.ss.getSheetByName(t);
@@ -46,6 +77,11 @@ export class SheetsDb implements Db {
   }
 
   private readCache(t: TableName): Cached | null {
+    if (this.pre.has(t)) {
+      const c = this.pre.get(t)!;
+      this.pre.delete(t);
+      if (c) return c;
+    }
     const ver = this.cache.get(`v:${t}`);
     if (!ver) return null;
     const [v, n] = ver.split(':');
@@ -93,10 +129,16 @@ export class SheetsDb implements Db {
     if (s.rows) return s;
     let c = this.readCache(t);
     if (!c) {
+      // 잠금 밖에서는 읽는 동안 다른 저장이 끼어들었는지 '세대' 표시로 확인한다
+      const g0 = this.inTx ? null : this.cache.get(`g:${t}`);
       c = this.readSheet(t);
       // 잠금 안: 방금 읽은 값이 최신이므로 바로 캐시에 넣는다.
-      // 잠금 밖: 그사이 저장이 끝나 새 캐시가 생겼다면 옛 값으로 덮어쓰지 않는다.
-      if (this.inTx || !this.cache.get(`v:${t}`)) this.writeCache(t, c);
+      // 잠금 밖: 그사이 저장이 있었으면(세대가 바뀜 · 새 캐시가 생김) 옛 값으로 덮어쓰지 않는다.
+      if (this.inTx) this.writeCache(t, c);
+      else {
+        const now = this.cache.getAll([`g:${t}`, `v:${t}`]);
+        if ((now[`g:${t}`] ?? null) === g0 && !now[`v:${t}`]) this.writeCache(t, c);
+      }
     }
     s.header = c.h;
     s.gap = c.g;
@@ -145,10 +187,21 @@ export class SheetsDb implements Db {
     return header.map((h) => (h in types ? encodeCell(types[h], row[h]) : ''));
   }
 
+  /** 시트 행 수가 모자라면 늘린다 (새 시트는 1000행이라 그 너머에 쓰면 오류가 난다) */
+  private ensureRows(sh: GoogleAppsScript.Spreadsheet.Sheet, lastRowNeeded: number, width: number) {
+    const max = sh.getMaxRows();
+    if (lastRowNeeded <= max) return;
+    const add = lastRowNeeded - max + 1000;
+    sh.insertRowsAfter(max, add);
+    sh.getRange(max + 1, 1, add, Math.max(width, 1)).setNumberFormat('@');
+  }
+
   private flush() {
+    const gens: Record<string, string> = {};
     this.state.forEach((s, t) => {
       const touched = s.rewrite || s.dirty.size || s.appended.length;
       if (!touched) return;
+      gens[`g:${t}`] = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       const sh = this.sheet(t);
       if (!s.header.length) s.header = columnsOf(t);
       // 코드에 새로 생긴 열이 시트에 없으면 머리글 끝에 붙인다 (setup을 다시 돌리지 않아도 저장되게)
@@ -156,6 +209,7 @@ export class SheetsDb implements Db {
       if (missing.length) {
         const at = Math.max(s.header.length, sh.getLastColumn());
         while (s.header.length < at) s.header.push('');
+        sh.getRange(1, at + 1, sh.getMaxRows(), missing.length).setNumberFormat('@');
         sh.getRange(1, at + 1, 1, missing.length).setValues([missing]);
         s.header = [...s.header, ...missing];
       }
@@ -164,6 +218,7 @@ export class SheetsDb implements Db {
         const data = s.rows.map((r) => this.encode(t, s.header, r));
         const last = sh.getLastRow();
         if (last > 1) sh.getRange(2, 1, last - 1, Math.max(width, sh.getLastColumn())).clearContent();
+        this.ensureRows(sh, data.length + 1, width);
         if (data.length) sh.getRange(2, 1, data.length, width).setNumberFormat('@').setValues(data);
         s.gap = false;
       } else {
@@ -176,7 +231,9 @@ export class SheetsDb implements Db {
         }
         if (s.appended.length) {
           const data = s.appended.map((r) => this.encode(t, s.header, r));
-          sh.getRange(sh.getLastRow() + 1, 1, data.length, width).setNumberFormat('@').setValues(data);
+          const start = sh.getLastRow() + 1;
+          this.ensureRows(sh, start + data.length - 1, width);
+          sh.getRange(start, 1, data.length, width).setNumberFormat('@').setValues(data);
         }
       }
       // 캐시를 지우지 않고 새 내용으로 바꿔 둔다
@@ -195,6 +252,10 @@ export class SheetsDb implements Db {
       }
     });
     SpreadsheetApp.flush();
+    // 저장한 탭의 세대를 바꿔, 그사이 시트를 읽던 다른 요청이 옛 내용을 캐시에 넣지 못하게 한다
+    if (Object.keys(gens).length) {
+      try { this.cache.putAll(gens, CACHE_TTL); } catch { /* 캐시 실패는 무시 */ }
+    }
   }
 
   transact<R>(fn: () => R): R {
@@ -204,14 +265,20 @@ export class SheetsDb implements Db {
     try {
       this.inTx = true;
       this.state = new Map();
+      this.pre = new Map();
+      // 잠금을 잡은 뒤 최신 캐시를 한 번에 읽는다
+      this.prefetch();
       const result = fn();
       this.flush();
+      // 저장이 끝난 내용은 최신이므로 이 요청의 나머지(응답에 싣는 정보)에서 그대로 쓴다
+      this.state.forEach((st) => { st.dirty.clear(); st.appended = []; st.rewrite = false; });
       return result;
     } catch (e) {
+      this.state = new Map();
       throw e;
     } finally {
       this.inTx = false;
-      this.state = new Map();
+      this.pre = new Map();
       lock.releaseLock();
     }
   }

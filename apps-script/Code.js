@@ -2681,12 +2681,48 @@ ${ctx.appUrl}` });
   var CACHE_TTL = 21600;
   var CHUNK = 9e4;
   var APPEND_DROP = ["audit_logs", "notifications"];
+  var PREFETCH = ["users", "teams", "sites", "approval_delegates", "settings", "storage_places", "order_rounds", "options", "quick_reasons", "email_log", "order_items", "quotes", "inventory_items", "inbox"];
   var SheetsDb = class {
     constructor() {
       this.ss = SpreadsheetApp.getActiveSpreadsheet();
       this.cache = CacheService.getScriptCache();
       this.state = /* @__PURE__ */ new Map();
       this.inTx = false;
+      /** 한 번에 미리 읽어 둔 캐시 (같은 요청 · 같은 잠금 구간 안에서만 씀) */
+      this.pre = /* @__PURE__ */ new Map();
+    }
+    /** 자주 쓰는 탭의 캐시를 CacheService 호출 2번으로 한꺼번에 읽어 둔다 */
+    prefetch(tables = PREFETCH) {
+      const want = tables.filter((t) => !this.pre.has(t) && !this.st(t).rows);
+      if (!want.length) return;
+      try {
+        const vers = this.cache.getAll(want.map((t) => `v:${t}`));
+        const plan = [];
+        for (const t of want) {
+          const ver = vers[`v:${t}`];
+          if (!ver) {
+            this.pre.set(t, null);
+            continue;
+          }
+          const [v, n] = ver.split(":");
+          plan.push({ t, keys: Array.from({ length: Number(n) }, (_, i) => `d:${t}:${v}:${i}`) });
+        }
+        if (!plan.length) return;
+        const got = this.cache.getAll(plan.flatMap((x) => x.keys));
+        for (const { t, keys } of plan) {
+          if (keys.some((k) => got[k] === void 0 || got[k] === null)) {
+            this.pre.set(t, null);
+            continue;
+          }
+          try {
+            const c = JSON.parse(keys.map((k) => got[k]).join(""));
+            this.pre.set(t, c && Array.isArray(c.r) && Array.isArray(c.h) ? c : null);
+          } catch {
+            this.pre.set(t, null);
+          }
+        }
+      } catch {
+      }
     }
     sheet(t) {
       const sh = this.ss.getSheetByName(t);
@@ -2702,6 +2738,11 @@ ${ctx.appUrl}` });
       return s2;
     }
     readCache(t) {
+      if (this.pre.has(t)) {
+        const c = this.pre.get(t);
+        this.pre.delete(t);
+        if (c) return c;
+      }
       const ver = this.cache.get(`v:${t}`);
       if (!ver) return null;
       const [v, n] = ver.split(":");
@@ -2742,12 +2783,18 @@ ${ctx.appUrl}` });
       return { h: header.filter(Boolean).length ? header : cols, r: rows, g: rows.length !== Math.max(0, values.length - 1) };
     }
     load(t) {
+      var _a;
       const s2 = this.st(t);
       if (s2.rows) return s2;
       let c = this.readCache(t);
       if (!c) {
+        const g0 = this.inTx ? null : this.cache.get(`g:${t}`);
         c = this.readSheet(t);
-        if (this.inTx || !this.cache.get(`v:${t}`)) this.writeCache(t, c);
+        if (this.inTx) this.writeCache(t, c);
+        else {
+          const now = this.cache.getAll([`g:${t}`, `v:${t}`]);
+          if (((_a = now[`g:${t}`]) != null ? _a : null) === g0 && !now[`v:${t}`]) this.writeCache(t, c);
+        }
       }
       s2.header = c.h;
       s2.gap = c.g;
@@ -2792,16 +2839,27 @@ ${ctx.appUrl}` });
       const types = SCHEMA[t];
       return header.map((h) => h in types ? encodeCell(types[h], row[h]) : "");
     }
+    /** 시트 행 수가 모자라면 늘린다 (새 시트는 1000행이라 그 너머에 쓰면 오류가 난다) */
+    ensureRows(sh, lastRowNeeded, width) {
+      const max = sh.getMaxRows();
+      if (lastRowNeeded <= max) return;
+      const add = lastRowNeeded - max + 1e3;
+      sh.insertRowsAfter(max, add);
+      sh.getRange(max + 1, 1, add, Math.max(width, 1)).setNumberFormat("@");
+    }
     flush() {
+      const gens = {};
       this.state.forEach((s2, t) => {
         const touched = s2.rewrite || s2.dirty.size || s2.appended.length;
         if (!touched) return;
+        gens[`g:${t}`] = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
         const sh = this.sheet(t);
         if (!s2.header.length) s2.header = columnsOf(t);
         const missing = columnsOf(t).filter((c) => !s2.header.includes(c));
         if (missing.length) {
           const at = Math.max(s2.header.length, sh.getLastColumn());
           while (s2.header.length < at) s2.header.push("");
+          sh.getRange(1, at + 1, sh.getMaxRows(), missing.length).setNumberFormat("@");
           sh.getRange(1, at + 1, 1, missing.length).setValues([missing]);
           s2.header = [...s2.header, ...missing];
         }
@@ -2810,6 +2868,7 @@ ${ctx.appUrl}` });
           const data2 = s2.rows.map((r) => this.encode(t, s2.header, r));
           const last = sh.getLastRow();
           if (last > 1) sh.getRange(2, 1, last - 1, Math.max(width, sh.getLastColumn())).clearContent();
+          this.ensureRows(sh, data2.length + 1, width);
           if (data2.length) sh.getRange(2, 1, data2.length, width).setNumberFormat("@").setValues(data2);
           s2.gap = false;
         } else {
@@ -2821,7 +2880,9 @@ ${ctx.appUrl}` });
           }
           if (s2.appended.length) {
             const data2 = s2.appended.map((r) => this.encode(t, s2.header, r));
-            sh.getRange(sh.getLastRow() + 1, 1, data2.length, width).setNumberFormat("@").setValues(data2);
+            const start = sh.getLastRow() + 1;
+            this.ensureRows(sh, start + data2.length - 1, width);
+            sh.getRange(start, 1, data2.length, width).setNumberFormat("@").setValues(data2);
           }
         }
         if (s2.rows) {
@@ -2836,6 +2897,12 @@ ${ctx.appUrl}` });
         }
       });
       SpreadsheetApp.flush();
+      if (Object.keys(gens).length) {
+        try {
+          this.cache.putAll(gens, CACHE_TTL);
+        } catch {
+        }
+      }
     }
     transact(fn) {
       if (this.inTx) return fn();
@@ -2844,14 +2911,22 @@ ${ctx.appUrl}` });
       try {
         this.inTx = true;
         this.state = /* @__PURE__ */ new Map();
+        this.pre = /* @__PURE__ */ new Map();
+        this.prefetch();
         const result = fn();
         this.flush();
+        this.state.forEach((st) => {
+          st.dirty.clear();
+          st.appended = [];
+          st.rewrite = false;
+        });
         return result;
       } catch (e) {
+        this.state = /* @__PURE__ */ new Map();
         throw e;
       } finally {
         this.inTx = false;
-        this.state = /* @__PURE__ */ new Map();
+        this.pre = /* @__PURE__ */ new Map();
         lock.releaseLock();
       }
     }
@@ -3022,7 +3097,9 @@ ${ctx.appUrl}` });
     return String(info.email || "").toLowerCase() || null;
   }
   function env() {
-    return { db: new SheetsDb(), mailer, sessions, verifyIdToken, now: () => /* @__PURE__ */ new Date(), appUrl: props().getProperty("APP_URL") || "" };
+    const db = new SheetsDb();
+    db.prefetch();
+    return { db, mailer, sessions, verifyIdToken, now: () => /* @__PURE__ */ new Date(), appUrl: props().getProperty("APP_URL") || "" };
   }
   function json(o) {
     return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
