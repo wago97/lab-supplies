@@ -7,6 +7,7 @@ import { useConfirm } from '../components/Confirm';
 import { Tag } from '../components/Chips';
 import { mmdd, todayKst } from '../lib/format';
 import type { ApprovalDelegate, Building, InventoryItem, ReasonScope, StorageSettings, StorageTank, VendorName } from '../../../server/src/types';
+import { teamLeads } from '../../../server/src/types';
 import { BUILDINGS, buildingLabel, rangeText, unitWord } from '../../../server/src/domain/storage';
 import { useStorage } from '../components/StorageKit';
 
@@ -132,7 +133,7 @@ export function DelegatesAdmin() {
   const q = useQuery({ queryKey: ['delegates'], queryFn: () => api<{ delegates: ApprovalDelegate[] }>('delegates') });
   const approvers = useMemo(() => {
     const m = new Map<string, string[]>();
-    me.teams.filter((t) => t.lead_user_id).forEach((t) => m.set(t.lead_user_id, [...(m.get(t.lead_user_id) || []), `${t.name} 팀장`]));
+    me.teams.forEach((t) => teamLeads(t).forEach((uid) => m.set(uid, [...(m.get(uid) || []), `${t.name} 팀장`])));
     me.sites.forEach((s) => {
       if (s.manager_user_id) m.set(s.manager_user_id, [...(m.get(s.manager_user_id) || []), `${s.name} 공용물품 관리자`]);
       if (s.head_user_id) m.set(s.head_user_id, [...(m.get(s.head_user_id) || []), `${s.name} 동장`]);

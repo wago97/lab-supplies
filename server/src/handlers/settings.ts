@@ -11,12 +11,16 @@ const userExists = (ctx: Ctx, id: string) => !id || !!ctx.db.get('users', id) ||
 export function teamSave(ctx: Ctx, p: any) {
   requireAdmin(ctx);
   userExists(ctx, s(p.lead_user_id));
+  userExists(ctx, s(p.lead2_user_id));
   const name = s(p.name);
   if (!name) fail('bad_input', '팀 이름을 입력하세요.');
-  const patch = { name, lead_user_id: s(p.lead_user_id), active: p.active !== false };
+  let lead = s(p.lead_user_id), lead2 = s(p.lead2_user_id);
+  if (!lead && lead2) { lead = lead2; lead2 = ''; }
+  if (lead2 === lead) lead2 = '';
+  const patch = { name, lead_user_id: lead, lead2_user_id: lead2, active: p.active !== false };
   if (p.id) {
     const cur = ctx.db.get('teams', p.id) || fail('not_found', '팀을 찾을 수 없습니다.');
-    audit(ctx, 'team', p.id, 'update', JSON.stringify({ name: cur.name, lead: cur.lead_user_id }), JSON.stringify(patch));
+    audit(ctx, 'team', p.id, 'update', JSON.stringify({ name: cur.name, lead: cur.lead_user_id, lead2: cur.lead2_user_id || '' }), JSON.stringify(patch));
     return { team: ctx.db.update('teams', p.id, patch) };
   }
   const order = ctx.db.all('teams').length + 1;

@@ -1,5 +1,6 @@
 // 알림 보내기 · 알림함 · 메모 · 이메일 인원 미리보기
 import type { Ctx } from '../ctx';
+import { teamLeads } from '../types';
 import { fail, kstIso, newId, uniq } from '../util';
 import { broadcast, emailQuota } from '../domain/notify';
 import { hasApproval, isAdminish } from '../domain/scope';
@@ -20,7 +21,7 @@ export function resolveGroups(ctx: Ctx, groups: Group[], userIds: string[]): str
     if (g.type === 'site') out.push(...users.filter((u) => u.work_site_id === g.id).map((u) => u.id));
     if (g.type === 'role') {
       if (g.id === 'site_admin' || g.id === 'admin_officer') out.push(...users.filter((u) => (u.roles || []).includes(g.id as any)).map((u) => u.id));
-      if (g.id === 'team_lead') out.push(...teams.filter((t) => t.active).map((t) => t.lead_user_id));
+      if (g.id === 'team_lead') out.push(...teams.filter((t) => t.active).flatMap((t) => teamLeads(t)));
       if (g.id === 'common_manager') out.push(...sites.filter((s) => s.active).map((s) => s.manager_user_id));
       if (g.id === 'site_head') out.push(...sites.filter((s) => s.active).map((s) => s.head_user_id));
       if (g.id === 'enrolled') out.push(...users.filter((u) => u.enrollment !== 'graduated').map((u) => u.id));

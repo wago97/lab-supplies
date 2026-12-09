@@ -166,3 +166,25 @@ describe('보관 관리', () => {
     expect(checkPutPlaces(tanks, '20', c2[0].places, new Map())).toBeNull();
   });
 });
+
+describe('팀장 두 명', () => {
+  it('두 번째 팀장도 승인할 수 있고 둘 다 알림을 받는다', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    off('team.save', { id: 'team_1', name: 'LBx', lead_user_id: 'u_lead', lead2_user_id: 'u_mgr' });
+    expect(env.db.get('teams', 'team_1')!.lead2_user_id).toBe('u_mgr');
+    const m = env.as('u_member');
+    const a = m('cart.add', ITEM).items[0];
+    m('order.submit', {});
+    const inbox = env.db.all('inbox').map((x) => x.user_id);
+    expect(inbox).toContain('u_lead');
+    expect(inbox).toContain('u_mgr');
+    env.as('u_mgr')('approval.approve', { lines: [{ id: a.id }] });
+    const it2 = env.db.get('order_items', a.id)!;
+    expect([it2.approver_id, it2.approver_role]).toEqual(['u_mgr', 'team_lead']);
+    expect(it2.status).not.toBe('pending');
+    // 첫 칸을 비우면 두 번째 팀장이 첫 칸으로 올라감
+    off('team.save', { id: 'team_1', name: 'LBx', lead_user_id: '', lead2_user_id: 'u_mgr' });
+    expect([env.db.get('teams', 'team_1')!.lead_user_id, env.db.get('teams', 'team_1')!.lead2_user_id]).toEqual(['u_mgr', '']);
+  });
+});

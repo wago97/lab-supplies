@@ -7,6 +7,7 @@ import { useConfirm } from './Confirm';
 import { Icon } from './Icons';
 import { mmdd, sum, todayKst, won } from '../lib/format';
 import type { ApprovalDelegate, OrderItem } from '../../../server/src/types';
+import { teamLeads } from '../../../server/src/types';
 
 const md = (d: string) => mmdd(d);
 
@@ -23,7 +24,7 @@ export function DelegationBox({ approverId }: { approverId?: string }) {
   const [f, setF] = useState({ delegate_id: '', starts_on: todayKst(), ends_on: todayKst(), note: '' });
   const bad = f.ends_on < f.starts_on;
   const roleText = (uid: string) => {
-    const t = me.teams.filter((x) => x.lead_user_id === uid).map((x) => `${x.name} 팀장`);
+    const t = me.teams.filter((x) => teamLeads(x).includes(uid)).map((x) => `${x.name} 팀장`);
     const m = me.sites.filter((x) => x.manager_user_id === uid).map((x) => `${x.name} 공용물품 관리자`);
     const h = me.sites.filter((x) => x.head_user_id === uid).map((x) => `${x.name} 동장`);
     return [...t, ...m, ...h].join(' · ');

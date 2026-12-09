@@ -8,17 +8,18 @@ import { mmdd, TEMP, TEMP_OPTIONS } from '../lib/format';
 import { fileToTsv } from '../lib/xlsx';
 import { DelegatesAdmin, MinQty, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
 import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName, Round, Temp } from '../../../server/src/types';
+import { teamLeads } from '../../../server/src/types';
 
-function UserSelect({ value, onChange, label, teamId }: { value: string; onChange: (v: string) => void; label: string; teamId?: string }) {
+function UserSelect({ value, onChange, label, teamId, emptyLabel, exclude }: { value: string; onChange: (v: string) => void; label: string; teamId?: string; emptyLabel?: string; exclude?: string }) {
   const { me } = useSession();
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
   const all = me.directory.slice().sort(byName);
   // 팀이 주어지면 사용자 등록에서 그 팀으로 등록된 사람만 보여 준다 (이미 지정된 사람은 다른 팀이어도 남겨 둠)
-  const list = teamId === undefined ? all : all.filter((u) => u.team_id === teamId || u.id === value);
+  const list = (teamId === undefined ? all : all.filter((u) => u.team_id === teamId || u.id === value)).filter((u) => !exclude || u.id !== exclude);
   const empty = teamId !== undefined && !all.some((u) => u.team_id === teamId);
   return (
     <select className="select sm" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={{ minWidth: 140 }}>
-      <option value="">{empty ? '팀원 없음 · 사용자 등록에서 팀 지정' : '지정 필요'}</option>
+      <option value="">{empty ? '팀원 없음 · 사용자 등록에서 팀 지정' : emptyLabel || '지정 필요'}</option>
       {list.map((u) => <option key={u.id} value={u.id}>{u.name}{teamId !== undefined && u.team_id !== teamId ? ' (다른 팀)' : ''}</option>)}
     </select>
   );
@@ -67,29 +68,40 @@ function Teams() {
   const confirm = useConfirm();
   const [draft, setDraft] = useState<Record<string, Partial<Team>>>({});
   const save = (t: Team | null, v: Partial<Team>) => {
-    const next = { ...(t || { name: '', lead_user_id: '', active: true }), ...v };
+    const next = { ...(t || { name: '', lead_user_id: '', lead2_user_id: '', active: true }), ...v };
     confirm({
       title: t ? (v.active === false ? '이 팀을 비활성화할까요?' : '팀을 바꿀까요?') : '팀을 추가할까요?',
-      lines: [next.name || '', `팀장 ${next.lead_user_id ? name(next.lead_user_id) : '지정 필요'}`, v.active === false ? '새 요청은 받지 않고, 지난 주문 기록은 그대로 남습니다.' : '주문 요청 화면과 승인함에 바로 반영됩니다.'],
+      lines: [next.name || '', `팀장 ${teamLeads(next).length ? teamLeads(next).map(name).join(' · ') : '지정 필요'}`, v.active === false ? '새 요청은 받지 않고, 지난 주문 기록은 그대로 남습니다.' : '주문 요청 화면과 승인함에 바로 반영됩니다.'],
       run: () => act('team.save', { ...next, id: t?.id }, t ? '저장했습니다' : `${next.name} 팀을 추가했습니다`).then(() => { setDraft({}); if (!t) setAdding(''); }),
     });
   };
   const [adding, setAdding] = useState('');
+  const empty = (teamId: string) => !me.directory.some((u) => u.team_id === teamId);
   return (
-    <Section title="팀 관리" tag="개인물품" desc="팀을 추가하면 주문 요청 화면과 승인함에 바로 생깁니다. 팀장은 사용자 등록에서 그 팀으로 등록된 사람 중에서 고릅니다. 팀을 없애면 비활성화됩니다." action={
+    <Section title="팀 관리" tag="개인물품" desc="팀을 추가하면 주문 요청 화면과 승인함에 바로 생깁니다. 팀장은 사용자 등록에서 그 팀으로 등록된 사람 중에서 고르며, 두 명까지 둘 수 있습니다(둘 중 한 사람이 승인하면 됩니다). 팀을 없애면 비활성화됩니다." action={
       <div className="row"><input className="input sm" placeholder="새 팀 이름" aria-label="새 팀 이름" value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && adding.trim()) { e.preventDefault(); save(null, { name: adding.trim() }); } }} /><button className={`btn sm ${adding.trim() ? 'primary' : 'outline'}`} disabled={!adding.trim()} title={adding.trim() ? '' : '왼쪽 칸에 팀 이름을 먼저 적으세요'} onClick={() => save(null, { name: adding.trim() })}>+ 팀 추가</button></div>}>
       {me.teams.map((t) => {
         const d = { ...t, ...draft[t.id] };
-        const dirty = d.name !== t.name || d.lead_user_id !== t.lead_user_id;
+        const dirty = d.name !== t.name || d.lead_user_id !== t.lead_user_id || (d.lead2_user_id || '') !== (t.lead2_user_id || '');
         return (
-          <div key={t.id} className="row" style={{ borderBottom: '1px solid #ECE8DE', paddingBottom: 10, opacity: t.active ? 1 : 0.6 }}>
-            <input className="input sm" style={{ maxWidth: 260 }} aria-label="팀 이름" value={d.name} onChange={(e) => setDraft({ ...draft, [t.id]: { ...draft[t.id], name: e.target.value } })} />
-            <span className="small muted">팀장</span>
-            <UserSelect label={`${t.name} 팀장`} teamId={t.id} value={d.lead_user_id} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead_user_id: v } })} />
-            {!t.lead_user_id && <Tag bg="#FFF1D6" fg="#7A4D00">지정 필요</Tag>}
-            <div className="grow" />
-            {dirty && <button className="btn primary sm" onClick={() => save(t, { name: d.name, lead_user_id: d.lead_user_id })}>저장</button>}
-            <button className="btn ghost sm" onClick={() => save(t, { active: !t.active })}>{t.active ? '비활성화' : '다시 사용'}</button>
+          <div key={t.id} className="col" style={{ gap: 8, borderBottom: '1px solid #ECE8DE', paddingBottom: 12, opacity: t.active ? 1 : 0.6 }}>
+            <div className="row" style={{ gap: 8 }}>
+              <input className="input sm" style={{ flex: 1, minWidth: 160 }} aria-label="팀 이름" value={d.name} onChange={(e) => setDraft({ ...draft, [t.id]: { ...draft[t.id], name: e.target.value } })} />
+              {!teamLeads(t).length && <Tag bg="#FFF1D6" fg="#7A4D00">팀장 지정 필요</Tag>}
+              {dirty && <button className="btn primary sm" onClick={() => save(t, { name: d.name, lead_user_id: d.lead_user_id, lead2_user_id: d.lead2_user_id || '' })}>저장</button>}
+              <button className="btn ghost sm" onClick={() => save(t, { active: !t.active })}>{t.active ? '비활성화' : '다시 사용'}</button>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <span className="small muted" style={{ width: 40 }}>팀장</span>
+              {empty(t.id) && !teamLeads(t).length ? (
+                <span className="small muted">팀원 없음 · 사용자 등록에서 이 팀으로 등록된 사람이 있어야 고를 수 있습니다</span>
+              ) : (
+                <>
+                  <UserSelect label={`${t.name} 팀장`} teamId={t.id} exclude={d.lead2_user_id} value={d.lead_user_id} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead_user_id: v } })} />
+                  <UserSelect label={`${t.name} 팀장 2`} teamId={t.id} emptyLabel="+ 두 번째 팀장 (선택)" exclude={d.lead_user_id} value={d.lead2_user_id || ''} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead2_user_id: v } })} />
+                </>
+              )}
+            </div>
           </div>
         );
       })}
@@ -385,7 +397,7 @@ function Roles() {
   const q = useQuery({ queryKey: ['adminUsers'], queryFn: () => api<{ users: User[] }>('adminUsers') });
   const users = (q.data?.users || []).filter((u) => u.active);
   const derived = (u: User) => [
-    ...me.teams.filter((t) => t.lead_user_id === u.id).map((t) => `${t.name} 팀장`),
+    ...me.teams.filter((t) => teamLeads(t).includes(u.id)).map((t) => `${t.name} 팀장`),
     ...me.sites.filter((s) => s.manager_user_id === u.id).map((s) => `${s.name} 공용물품 관리자`),
     ...me.sites.filter((s) => s.head_user_id === u.id).map((s) => `${s.name} 동장`),
   ];

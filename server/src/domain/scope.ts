@@ -1,6 +1,7 @@
 // 역할 계산: users.roles(사이트 관리자 · 행정담당자) + 팀장/공용물품 관리자/동장 지정 + 승인 대리
 import type { Db } from '../db';
 import type { ApprovalDelegate, Scope, User } from '../types';
+import { teamLeads } from '../types';
 import { kstDate } from '../util';
 
 /** 오늘 유효한 대리 지정 (기간 안 · 해제 안 됨) */
@@ -10,7 +11,7 @@ export function activeDelegations(db: Db, today: string): ApprovalDelegate[] {
 
 function ownScope(db: Db, userId: string) {
   return {
-    leadTeamIds: db.all('teams').filter((t) => t.active && t.lead_user_id === userId).map((t) => t.id),
+    leadTeamIds: db.all('teams').filter((t) => t.active && teamLeads(t).includes(userId)).map((t) => t.id),
     managerSiteIds: db.all('sites').filter((s) => s.active && s.manager_user_id === userId).map((s) => s.id),
     headSiteIds: db.all('sites').filter((s) => s.active && s.head_user_id === userId).map((s) => s.id),
   };

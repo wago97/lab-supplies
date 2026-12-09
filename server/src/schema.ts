@@ -8,7 +8,7 @@ export const SCHEMA = {
     id: 's', name: 's', email: 's', roles: 'j', team_id: 's', work_site_id: 's', enrollment: 's',
     active: 'b', registered_by: 's', registered_at: 's', last_login_at: 's',
   },
-  teams: { id: 's', name: 's', lead_user_id: 's', active: 'b', sort_order: 'n' },
+  teams: { id: 's', name: 's', lead_user_id: 's', active: 'b', sort_order: 'n', lead2_user_id: 's' },
   sites: { id: 's', name: 's', manager_user_id: 's', head_user_id: 's', ship_label: 's', hint: 's', active: 'b', sort_order: 'n' },
   storage_places: { id: 's', site_id: 's', name: 's', temp: 's', sort_order: 'n' },
   order_rounds: { id: 's', name: 's', deadline_at: 's', status: 's' },

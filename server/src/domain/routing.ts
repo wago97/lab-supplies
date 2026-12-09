@@ -1,5 +1,6 @@
 // 승인자 지정: 공용물품은 사이트의 공용물품 관리자 또는 동장(먼저 처리한 사람), 개인물품은 팀장
 import type { Db } from '../db';
+import { teamLeads } from '../types';
 import type { OrderItem, Scope } from '../types';
 import { uniq } from '../util';
 
@@ -9,7 +10,7 @@ export function approverIdsOf(db: Db, it: OrderItem): string[] {
     return uniq([s?.manager_user_id || '', s?.head_user_id || ''].filter(Boolean));
   }
   const t = db.get('teams', it.team_id);
-  return t?.lead_user_id ? [t.lead_user_id] : [];
+  return teamLeads(t);
 }
 
 /** 이 사용자가 이 품목의 승인 범위에 있는가, 있다면 어떤 자격인가 */

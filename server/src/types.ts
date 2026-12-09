@@ -7,7 +7,10 @@ export interface User {
   id: string; name: string; email: string; roles: AdminRole[]; team_id: string; work_site_id: string;
   enrollment: Enrollment; active: boolean; registered_by: string; registered_at: string; last_login_at: string;
 }
-export interface Team { id: string; name: string; lead_user_id: string; active: boolean; sort_order: number }
+export interface Team { id: string; name: string; lead_user_id: string; lead2_user_id?: string; active: boolean; sort_order: number }
+/** 팀장 목록 (최대 2명) */
+export const teamLeads = (t: Pick<Team, 'lead_user_id' | 'lead2_user_id'> | null | undefined): string[] =>
+  t ? Array.from(new Set([t.lead_user_id || '', t.lead2_user_id || ''].filter(Boolean))) : [];
 export interface Site {
   id: string; name: string; manager_user_id: string; head_user_id: string; ship_label: string; hint: string;
   active: boolean; sort_order: number;

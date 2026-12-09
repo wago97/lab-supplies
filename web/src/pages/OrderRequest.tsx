@@ -10,6 +10,7 @@ import { Icon } from '../components/Icons';
 import { amountOf, dateKo, mmdd, sum, TEMP, TEMP_OPTIONS, won } from '../lib/format';
 import { catNorm } from '../../../server/src/domain/catNorm';
 import type { InventoryItem, OrderItem, Temp } from '../../../server/src/types';
+import { teamLeads } from '../../../server/src/types';
 
 type Form = {
   product_name: string; cat_no: string; brand: string; size: string; quantity: string; product_group: string; exp_type: string;
@@ -130,7 +131,7 @@ export function OrderRequest() {
   function approverText(k: string, s: string, t: string) {
     if (k === 'personal') {
       const team = me.teams.find((x) => x.id === t);
-      return `${team?.name || ''} 팀장${team?.lead_user_id ? ` ${name(team.lead_user_id)}` : ' (지정 필요)'}`;
+      return `${team?.name || ''} 팀장${teamLeads(team).length ? ` ${teamLeads(team).map(name).join(' · ')}` : ' (지정 필요)'}`;
     }
     const st = me.sites.find((x) => x.id === s);
     const who = [st?.manager_user_id, st?.head_user_id].filter(Boolean).map((id) => name(id!));
@@ -248,7 +249,7 @@ export function OrderRequest() {
               <div className="choice">
                 {activeTeams.map((t) => (
                   <button key={t.id} className="personal" aria-pressed={teamId === t.id} onClick={() => setTeamId(t.id)}>
-                    {t.name}<span className="s">팀장 {t.lead_user_id ? name(t.lead_user_id) : '지정 필요'} 승인</span>
+                    {t.name}<span className="s">팀장 {teamLeads(t).length ? teamLeads(t).map(name).join(' · ') : '지정 필요'} 승인</span>
                   </button>
                 ))}
               </div>

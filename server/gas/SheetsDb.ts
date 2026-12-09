@@ -149,6 +149,14 @@ export class SheetsDb implements Db {
       if (!touched) return;
       const sh = this.sheet(t);
       if (!s.header.length) s.header = columnsOf(t);
+      // 코드에 새로 생긴 열이 시트에 없으면 머리글 끝에 붙인다 (setup을 다시 돌리지 않아도 저장되게)
+      const missing = columnsOf(t).filter((c) => !s.header.includes(c));
+      if (missing.length) {
+        const at = Math.max(s.header.length, sh.getLastColumn());
+        while (s.header.length < at) s.header.push('');
+        sh.getRange(1, at + 1, 1, missing.length).setValues([missing]);
+        s.header = [...s.header, ...missing];
+      }
       const width = s.header.length;
       if (s.rows && (s.rewrite || s.dirty.size > 15)) {
         const data = s.rows.map((r) => this.encode(t, s.header, r));

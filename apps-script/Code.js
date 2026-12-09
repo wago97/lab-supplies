@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-08
+// 물품 관리 API · 2026-12-09
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -79,13 +79,46 @@ var LabApp = (() => {
     return Number.isFinite(n) ? n : null;
   }
 
+  // server/src/types.ts
+  var teamLeads = (t) => t ? Array.from(new Set([t.lead_user_id || "", t.lead2_user_id || ""].filter(Boolean))) : [];
+  var DEFAULT_STORAGE_SETTINGS = {
+    facility_no: { "20": "LML 22-75", "81": "LML 18-40", 시흥: "" },
+    upcoming: { 시흥: "2027년 2월경" },
+    facility_grade: "2등급",
+    manager: "신영기",
+    cell_host_options: ["Homo sapiens", "Mus musculus", "Cricetulus griseus", "기타"],
+    cell_marker_options: ["없음", "Puromycin", "G418", "Blasticidin", "Hygromycin B", "Zeocin", "기타"],
+    ecoli_host_options: ["Escherichia coli DH5α", "Escherichia coli TG1", "Escherichia coli BL21(DE3)", "Escherichia coli Stbl3", "기타"],
+    ecoli_marker_options: ["Ampicillin", "Kanamycin", "Spectinomycin", "Chloramphenicol", "없음", "기타"]
+  };
+  var DEFAULT_SETTINGS = {
+    freq_window_months: 6,
+    freq_min_orders: 4,
+    auto_next_round: true,
+    deadline_reminder_email: false,
+    deadline_pending_reminder: false,
+    // 이메일은 고를 때만 (확인 창의 체크박스는 매번 꺼진 상태로 시작)
+    email_defaults: {
+      submit: false,
+      approve: false,
+      revise: false,
+      reject: false,
+      admin_return: false,
+      head_change: false,
+      ordered: false,
+      received: false,
+      storage: false,
+      delegate: false
+    }
+  };
+
   // server/src/domain/scope.ts
   function activeDelegations(db, today) {
     return db.all("approval_delegates").filter((d) => !d.revoked_at && d.starts_on <= today && today <= d.ends_on);
   }
   function ownScope(db, userId) {
     return {
-      leadTeamIds: db.all("teams").filter((t) => t.active && t.lead_user_id === userId).map((t) => t.id),
+      leadTeamIds: db.all("teams").filter((t) => t.active && teamLeads(t).includes(userId)).map((t) => t.id),
       managerSiteIds: db.all("sites").filter((s2) => s2.active && s2.manager_user_id === userId).map((s2) => s2.id),
       headSiteIds: db.all("sites").filter((s2) => s2.active && s2.head_user_id === userId).map((s2) => s2.id)
     };
@@ -134,38 +167,6 @@ var LabApp = (() => {
   }
   var isAdminish = (s2) => s2.siteAdmin || s2.adminOfficer;
   var hasApproval = (s2) => s2.leadTeamIds.length + s2.managerSiteIds.length + s2.headSiteIds.length > 0;
-
-  // server/src/types.ts
-  var DEFAULT_STORAGE_SETTINGS = {
-    facility_no: { "20": "LML 22-75", "81": "LML 18-40", 시흥: "" },
-    upcoming: { 시흥: "2027년 2월경" },
-    facility_grade: "2등급",
-    manager: "신영기",
-    cell_host_options: ["Homo sapiens", "Mus musculus", "Cricetulus griseus", "기타"],
-    cell_marker_options: ["없음", "Puromycin", "G418", "Blasticidin", "Hygromycin B", "Zeocin", "기타"],
-    ecoli_host_options: ["Escherichia coli DH5α", "Escherichia coli TG1", "Escherichia coli BL21(DE3)", "Escherichia coli Stbl3", "기타"],
-    ecoli_marker_options: ["Ampicillin", "Kanamycin", "Spectinomycin", "Chloramphenicol", "없음", "기타"]
-  };
-  var DEFAULT_SETTINGS = {
-    freq_window_months: 6,
-    freq_min_orders: 4,
-    auto_next_round: true,
-    deadline_reminder_email: false,
-    deadline_pending_reminder: false,
-    // 이메일은 고를 때만 (확인 창의 체크박스는 매번 꺼진 상태로 시작)
-    email_defaults: {
-      submit: false,
-      approve: false,
-      revise: false,
-      reject: false,
-      admin_return: false,
-      head_change: false,
-      ordered: false,
-      received: false,
-      storage: false,
-      delegate: false
-    }
-  };
 
   // server/src/domain/refPrice.ts
   function buildLastPriceMap(items) {
@@ -389,7 +390,7 @@ ${ctx.appUrl}` });
       registered_at: "s",
       last_login_at: "s"
     },
-    teams: { id: "s", name: "s", lead_user_id: "s", active: "b", sort_order: "n" },
+    teams: { id: "s", name: "s", lead_user_id: "s", active: "b", sort_order: "n", lead2_user_id: "s" },
     sites: { id: "s", name: "s", manager_user_id: "s", head_user_id: "s", ship_label: "s", hint: "s", active: "b", sort_order: "n" },
     storage_places: { id: "s", site_id: "s", name: "s", temp: "s", sort_order: "n" },
     order_rounds: { id: "s", name: "s", deadline_at: "s", status: "s" },
@@ -705,7 +706,7 @@ ${ctx.appUrl}` });
       return uniq([(s2 == null ? void 0 : s2.manager_user_id) || "", (s2 == null ? void 0 : s2.head_user_id) || ""].filter(Boolean));
     }
     const t = db.get("teams", it.team_id);
-    return (t == null ? void 0 : t.lead_user_id) ? [t.lead_user_id] : [];
+    return teamLeads(t);
   }
   function approvalRole(scope, it) {
     if (it.kind === "personal") return scope.leadTeamIds.includes(it.team_id) ? "team_lead" : null;
@@ -1711,7 +1712,7 @@ ${ctx.appUrl}` });
       if (g.type === "site") out.push(...users.filter((u) => u.work_site_id === g.id).map((u) => u.id));
       if (g.type === "role") {
         if (g.id === "site_admin" || g.id === "admin_officer") out.push(...users.filter((u) => (u.roles || []).includes(g.id)).map((u) => u.id));
-        if (g.id === "team_lead") out.push(...teams.filter((t) => t.active).map((t) => t.lead_user_id));
+        if (g.id === "team_lead") out.push(...teams.filter((t) => t.active).flatMap((t) => teamLeads(t)));
         if (g.id === "common_manager") out.push(...sites.filter((s2) => s2.active).map((s2) => s2.manager_user_id));
         if (g.id === "site_head") out.push(...sites.filter((s2) => s2.active).map((s2) => s2.head_user_id));
         if (g.id === "enrolled") out.push(...users.filter((u) => u.enrollment !== "graduated").map((u) => u.id));
@@ -1801,12 +1802,19 @@ ${ctx.appUrl}` });
   function teamSave(ctx, p) {
     requireAdmin(ctx);
     userExists(ctx, s(p.lead_user_id));
+    userExists(ctx, s(p.lead2_user_id));
     const name = s(p.name);
     if (!name) fail("bad_input", "팀 이름을 입력하세요.");
-    const patch = { name, lead_user_id: s(p.lead_user_id), active: p.active !== false };
+    let lead = s(p.lead_user_id), lead2 = s(p.lead2_user_id);
+    if (!lead && lead2) {
+      lead = lead2;
+      lead2 = "";
+    }
+    if (lead2 === lead) lead2 = "";
+    const patch = { name, lead_user_id: lead, lead2_user_id: lead2, active: p.active !== false };
     if (p.id) {
       const cur = ctx.db.get("teams", p.id) || fail("not_found", "팀을 찾을 수 없습니다.");
-      audit(ctx, "team", p.id, "update", JSON.stringify({ name: cur.name, lead: cur.lead_user_id }), JSON.stringify(patch));
+      audit(ctx, "team", p.id, "update", JSON.stringify({ name: cur.name, lead: cur.lead_user_id, lead2: cur.lead2_user_id || "" }), JSON.stringify(patch));
       return { team: ctx.db.update("teams", p.id, patch) };
     }
     const order2 = ctx.db.all("teams").length + 1;
@@ -2755,6 +2763,13 @@ ${ctx.appUrl}` });
         if (!touched) return;
         const sh = this.sheet(t);
         if (!s2.header.length) s2.header = columnsOf(t);
+        const missing = columnsOf(t).filter((c) => !s2.header.includes(c));
+        if (missing.length) {
+          const at = Math.max(s2.header.length, sh.getLastColumn());
+          while (s2.header.length < at) s2.header.push("");
+          sh.getRange(1, at + 1, 1, missing.length).setValues([missing]);
+          s2.header = [...s2.header, ...missing];
+        }
         const width = s2.header.length;
         if (s2.rows && (s2.rewrite || s2.dirty.size > 15)) {
           const data2 = s2.rows.map((r) => this.encode(t, s2.header, r));
