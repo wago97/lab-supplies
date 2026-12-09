@@ -80,6 +80,7 @@ function SitePicker({ data }: { data?: Data }) {
 
 type OnOrder = { qty: number; pending: number; ordered: number; expected_on: string; lines: { round_id: string; requester_id: string; vendor_name: string; status: string; quantity: number; expected_on: string }[] };
 /** 주문 필요: 재고 소진(0) 또는 ‘거의 떨어짐’ 신고 */
+const INV_PAGE = 10;
 const needsOrder = (r: InventoryItem) => r.quantity <= 0 || !!r.low_at;
 const TEMP_WORDS: Record<string, string> = { RT: '실온 rt 상온', '4C': '4도 냉장 4c 4℃', '-20C': '-20 영하20 냉동 −20℃', '-80C': '-80 영하80 초저온 deep −80℃', '-196C': '-196 영하196 ln2 질소 탱크 −196℃', '': '모름 미지정' };
 
@@ -125,6 +126,11 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
     ? shown.sort((a, b) => placeText(me, a).localeCompare(placeText(me, b), 'ko') || a.product_name.localeCompare(b.product_name, 'ko'))
     // 주문이 필요한 품목(거의 떨어짐 · 재고 소진)을 위로
     : shown.sort((a, b) => Number(needsOrder(b)) - Number(needsOrder(a)) || a.product_name.localeCompare(b.product_name));
+  // 한 쪽에 10개씩 (분류 · 검색 · 실사를 바꾸면 첫 쪽으로)
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [cat, term, audit, siteId]);
+  const lastPage = Math.max(0, Math.ceil(shown.length / INV_PAGE) - 1);
+  const pageRows = shown.slice(Math.min(page, lastPage) * INV_PAGE, Math.min(page, lastPage) * INV_PAGE + INV_PAGE);
   const myUsages = (data?.myUsages || []).filter((u) => rows.some((r) => r.id === u.inventory_item_id));
   const catLabel = cat === '' ? '전체' : cat === '__freq' ? `자주 주문 (${me.settings.freq_window_months}개월 ${me.settings.freq_min_orders}회 이상)` : cat === '__need' ? '주문이 필요한 품목' : cat === '__used' ? '재고 소진' : cat;
   const last = data?.lastAudit?.[siteId];
@@ -265,7 +271,7 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
             <table className="tbl" style={{ minWidth: 880 }}>
               <thead><tr><th>Product name · Brand</th><th>Cat#</th><th>용량(규격)</th><th>분류 · 실험</th><th className="right">수량</th><th>보관 온도</th><th>보관 장소</th><th>{audit ? '실제 수량' : '소모 · 주문'}</th></tr></thead>
               <tbody>
-                {shown.map((r) => {
+                {pageRows.map((r) => {
                   const zero = r.quantity <= 0, low = false;
                   const oo = onOrder(r);
                   const mine = usedByMe(r);
@@ -332,6 +338,17 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
             {!loading && rows.length === 0 && <div className="empty"><b>아직 등록된 재고가 없습니다</b>이 사이트로 배송된 물품을 입고에서 수령 처리하면 여기에 자동으로 쌓입니다.</div>}
             {!loading && rows.length > 0 && shown.length === 0 && <div className="empty"><b>조건에 맞는 재고가 없습니다</b>검색어를 줄이거나 다른 분류를 골라 보세요. 다른 사이트에 있을 수도 있습니다.</div>}
           </div>
+          {shown.length > INV_PAGE && (
+            <div className="row" style={{ padding: '12px 24px', borderTop: '1px solid #ECE8DE', gap: 8 }}>
+              <span className="small muted">{shown.length.toLocaleString()}개 중 {(Math.min(page, lastPage) * INV_PAGE + 1).toLocaleString()}–{Math.min(shown.length, Math.min(page, lastPage) * INV_PAGE + INV_PAGE).toLocaleString()}</span>
+              <div className="grow" />
+              <button className="btn ghost sm" disabled={page === 0} onClick={() => setPage(0)}>처음</button>
+              <button className="btn ghost sm" disabled={page === 0} onClick={() => setPage(page - 1)}>이전</button>
+              <span className="small mono">{Math.min(page, lastPage) + 1} / {lastPage + 1}</span>
+              <button className="btn outline sm" disabled={page >= lastPage} onClick={() => setPage(page + 1)}>다음</button>
+              <button className="btn ghost sm" disabled={page >= lastPage} onClick={() => setPage(lastPage)}>끝</button>
+            </div>
+          )}
         </section>
       </div>
       <section className="card clip" style={{ borderColor: '#B4C0E0' }}>
