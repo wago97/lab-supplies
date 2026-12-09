@@ -1,13 +1,14 @@
 // 보관 관리: Cell(LN2 탱크) · E.coli stock(딥프리저) 신청 → 승인 → 기록 · 보관 현황
 import type { Ctx } from '../ctx';
-import type { Building, CellPayload, EcoliPayload, PlacePick, StorageRequest, StorageSettings, StorageTank } from '../types';
+import type { Building, CellLog, CellLot, CellPayload, CellVial, EcoliPayload, PlacePick, StorageRequest, StorageSettings, StorageTank } from '../types';
 import { DEFAULT_STORAGE_SETTINGS } from '../types';
 import { fail, kstDate, kstIso, newId, num, uniq } from '../util';
 import { audit } from '../domain/audit';
 import { deliver } from '../domain/notify';
 import { isAdminish } from '../domain/scope';
-import { BUILDINGS, buildingLabel, checkPutPlaces, occupancy, placeCount, placeLines, vialsToPlaces } from '../domain/storage';
+import { BUILDINGS, buildingLabel, checkPutPlaces, occupancy, placeCount, placeLabel, placeLines, vialsToPlaces } from '../domain/storage';
 import { reasonOf } from './common';
+import { pack } from '../domain/pack';
 
 export function getStorageSettings(ctx: Pick<Ctx, 'db'>): StorageSettings {
   const v = (ctx.db.get('settings', 'storage')?.value || {}) as Partial<StorageSettings>;
@@ -29,13 +30,14 @@ export function data(ctx: Ctx) {
   return {
     settings: getStorageSettings(ctx),
     tanks: ctx.db.all('storage_tanks').slice().sort((a, b) => a.sort_order - b.sort_order),
-    lots: ctx.db.all('cell_lots'),
-    vials: ctx.db.all('cell_vials').filter((v) => !v.take_log_id),
+    // 큰 목록은 열 이름을 한 번만 보내는 형태로 (브라우저에서 useStorage가 풀어 쓴다)
+    lots: pack(ctx.db.all('cell_lots')),
+    vials: pack(ctx.db.all('cell_vials').filter((v) => !v.take_log_id)),
     pending: reqs.filter((r) => r.status === 'pending'),
     mine: reqs.filter((r) => r.requester_id === ctx.user.id).sort((a, b) => b.requested_at.localeCompare(a.requested_at)),
-    stocks: ctx.db.all('ecoli_stocks').filter((s) => s.quantity > 0),
-    cellLogs: ctx.db.all('cell_logs').slice().sort((a, b) => b.created_at.localeCompare(a.created_at)),
-    ecoliLogs: ctx.db.all('ecoli_logs').slice().sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    stocks: pack(ctx.db.all('ecoli_stocks').filter((s) => s.quantity > 0)),
+    cellLogs: pack(ctx.db.all('cell_logs').slice().sort((a, b) => b.created_at.localeCompare(a.created_at))),
+    ecoliLogs: pack(ctx.db.all('ecoli_logs').slice().sort((a, b) => b.created_at.localeCompare(a.created_at))),
     enrollment: Object.fromEntries(ctx.db.all('users').map((u) => [u.id, u.enrollment])),
     canApprove: admin,
   };
@@ -323,3 +325,46 @@ export function tankSave(ctx: Ctx, p: any) {
 
 /** 오늘 날짜 (화면 기본값용) */
 export const today = (ctx: Ctx) => kstDate(ctx.now);
+
+/** 기존 구글 시트에서 바꾼 Cell 데이터를 한꺼번에 넣는다 (사이트 관리자). replace면 전에 가져온 것을 지우고 다시 넣는다 */
+export function importCells(ctx: Ctx, p: any) {
+  if (!ctx.scope.siteAdmin) fail('forbidden', '기존 시트 가져오기는 사이트 관리자만 합니다.');
+  const lots: CellLot[] = Array.isArray(p.lots) ? p.lots : [];
+  const vials: CellVial[] = Array.isArray(p.vials) ? p.vials : [];
+  const logs: CellLog[] = Array.isArray(p.logs) ? p.logs : [];
+  if (!lots.length || !vials.length) fail('bad_input', '가져올 세포가 없습니다.');
+  const isMig = (id: string) => typeof id === 'string' && id.startsWith('mig');
+  if (![...lots, ...vials, ...logs].every((x) => isMig(x.id))) fail('bad_input', '가져오기 데이터 형식이 맞지 않습니다.');
+  const oldLots = new Set(ctx.db.all('cell_lots').filter((l) => l.migrated || isMig(l.id)).map((l) => l.id));
+  if (oldLots.size) {
+    if (!p.replace) fail('bad_input', `이미 가져온 세포가 ${oldLots.size}종 있습니다. 다시 가져오려면 ‘전에 가져온 것을 지우고 다시 넣기’를 고르세요.`);
+    const used = ctx.db.all('cell_vials').filter((v) => oldLots.has(v.lot_id) && v.take_log_id).length;
+    const pend = ctx.db.all('storage_requests').filter((r) => r.status === 'pending' && r.target === 'cell' && oldLots.has(r.lot_id)).length;
+    if (used || pend) fail('bad_input', `가져온 세포로 이미 Take out 기록(${used}건)이나 승인 대기 신청(${pend}건)이 있어 다시 가져올 수 없습니다.`);
+    ctx.db.removeWhere('cell_vials', (v) => oldLots.has(v.lot_id));
+    ctx.db.removeWhere('cell_logs', (l) => oldLots.has(l.lot_id));
+    ctx.db.removeWhere('cell_lots', (l) => oldLots.has(l.id));
+  }
+  // 앱에 이미 있는 자리 · 승인 대기 자리와 겹치면 넣지 않는다
+  const tanks = new Map(ctx.db.all('storage_tanks').map((t) => [t.id, t]));
+  const busy = new Set<string>();
+  ctx.db.all('cell_vials').filter((v) => !v.take_log_id).forEach((v) => busy.add(`${v.tank_id}|${v.rack}|${v.box}|${v.position}`));
+  ctx.db.all('storage_requests').filter((r) => r.status === 'pending' && r.target === 'cell' && r.action === 'put_in')
+    .forEach((r) => (r.places || []).forEach((pl) => pl.positions.forEach((pos) => busy.add(`${pl.tank_id}|${pl.rack}|${pl.box}|${pos}`))));
+  const lotIds = new Set(lots.map((l) => l.id));
+  const clash: string[] = [];
+  for (const v of vials) {
+    const t = tanks.get(v.tank_id);
+    if (!t || !lotIds.has(v.lot_id)) fail('bad_input', '가져오기 데이터의 탱크나 세포가 앱과 맞지 않습니다. 새로고침 후 다시 해 주세요.');
+    const k = `${v.tank_id}|${v.rack}|${v.box}|${v.position}`;
+    if (busy.has(k)) clash.push(placeLabel(t!, v.rack, v.box, v.position));
+    busy.add(k);
+  }
+  if (clash.length) fail('bad_input', `앱에 이미 있는 자리와 겹칩니다 (${clash.slice(0, 5).join(', ')}${clash.length > 5 ? ` 외 ${clash.length - 5}곳` : ''}). 새로고침 후 미리보기를 다시 만들어 주세요.`);
+  // 만든 사람은 비워 둔다 (가져온 사람이 '내가 넣음'으로 보이지 않게). 원래 취급자는 생산자(maker)에 남아 있다
+  for (const l of lots) ctx.db.insert('cell_lots', { ...l, migrated: true, created_by: '' });
+  for (const l of logs) ctx.db.insert('cell_logs', { ...l, approved_by: ctx.user.id });
+  for (const v of vials) ctx.db.insert('cell_vials', { ...v, take_log_id: '' });
+  audit(ctx, 'storage', 'cell_import', 'import', String(oldLots.size), `${lots.length} lots · ${vials.length} vials`);
+  return { lots: lots.length, vials: vials.length, replaced: oldLots.size };
+}

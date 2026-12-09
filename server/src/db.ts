@@ -21,6 +21,8 @@ export interface Db {
   insert<K extends TableName>(t: K, row: Partial<RowTypes[K]> & { id: string }): RowTypes[K];
   update<K extends TableName>(t: K, id: string, patch: Partial<RowTypes[K]>): RowTypes[K];
   remove<K extends TableName>(t: K, id: string): void;
+  /** 조건에 맞는 줄을 한꺼번에 지운다 (많이 지울 때) */
+  removeWhere<K extends TableName>(t: K, pred: (r: RowTypes[K]) => boolean): number;
   /** 쓰기 묶음: 잠금 → 최신 데이터 → fn → 저장 */
   transact<R>(fn: () => R): R;
 }
@@ -90,6 +92,11 @@ export class MemoryDb implements Db {
   }
   remove<K extends TableName>(t: K, id: string) {
     this.data[t] = this.data[t].filter((r) => r.id !== id);
+  }
+  removeWhere<K extends TableName>(t: K, pred: (r: RowTypes[K]) => boolean): number {
+    const before = this.data[t].length;
+    this.data[t] = this.data[t].filter((r) => !pred(r as RowTypes[K]));
+    return before - this.data[t].length;
   }
   transact<R>(fn: () => R): R {
     const snapshot = JSON.stringify(this.data);

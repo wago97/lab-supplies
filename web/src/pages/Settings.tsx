@@ -6,6 +6,7 @@ import { useConfirm } from '../components/Confirm';
 import { Tag } from '../components/Chips';
 import { mmdd, TEMP, TEMP_OPTIONS } from '../lib/format';
 import { fileToTsv } from '../lib/xlsx';
+import { CellImport } from '../components/CellImport';
 import { DelegatesAdmin, MinQty, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
 import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName, Round, Temp } from '../../../server/src/types';
 import { teamLeads } from '../../../server/src/types';
@@ -68,6 +69,7 @@ export function Settings() {
       <DelegatesAdmin />
       <QuickReasonsAdmin />
       <StorageSettingsSection />
+      <CellImport />
       </div>
       <UsersSection />
       {me.scope.siteAdmin && <Roles />}

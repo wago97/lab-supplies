@@ -6,12 +6,20 @@ import { useAct, useSession } from '../lib/session';
 import { useConfirm } from './Confirm';
 import type { CellLog, CellLot, CellPayload, CellVial, EcoliLog, EcoliPayload, EcoliStock, StorageRequest, StorageSettings, StorageTank } from '../../../server/src/types';
 import { capacity, gridCols, placeLines, rangeText, slotKey, SlotState } from '../../../server/src/domain/storage';
+import { unpack } from '../../../server/src/domain/pack';
 
 export type StorageData = {
   settings: StorageSettings; tanks: StorageTank[]; lots: CellLot[]; vials: CellVial[]; pending: StorageRequest[]; mine: StorageRequest[];
   stocks: EcoliStock[]; cellLogs: CellLog[]; ecoliLogs: EcoliLog[]; enrollment: Record<string, string>; canApprove: boolean;
 };
-export const useStorage = () => useQuery({ queryKey: ['storage'], queryFn: () => api<StorageData>('storageData') });
+export const useStorage = () => useQuery({
+  queryKey: ['storage'],
+  queryFn: async () => {
+    // 서버는 큰 목록을 { c, r } 형태로 보낸다 → 원래 모양으로 풀기
+    const raw = await api<any>('storageData');
+    return { ...raw, lots: unpack(raw.lots), vials: unpack(raw.vials), stocks: unpack(raw.stocks), cellLogs: unpack(raw.cellLogs), ecoliLogs: unpack(raw.ecoliLogs) } as StorageData;
+  },
+});
 
 export const KIND_PILL = {
   put_in: { label: 'Put in', bg: '#DDF1E5', fg: '#145C36' },

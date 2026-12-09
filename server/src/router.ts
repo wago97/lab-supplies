@@ -102,6 +102,7 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   'storage.reject': W(storage.reject),
   'storage.settings': W(storage.saveSettings),
   'tank.save': W(storage.tankSave),
+  'storage.importCells': W(storage.importCells),
   emailPreview: R(notify.preview),
   'notify.send': W(notify.send),
   notifyHistory: R(notify.history),

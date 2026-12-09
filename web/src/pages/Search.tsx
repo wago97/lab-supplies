@@ -10,6 +10,7 @@ import { mmdd } from '../lib/format';
 import { progressText } from './Home';
 import type { CellLot, CellVial, EcoliStock, InventoryItem, OrderItem, StorageTank } from '../../../server/src/types';
 import { placeLines, vialsToPlaces, buildingLabel } from '../../../server/src/domain/storage';
+import { useStorage } from '../components/StorageKit';
 
 type Result = {
   q: string;
@@ -30,7 +31,7 @@ export function Search() {
   const term = (params.get('q') || '').trim();
   useEffect(() => setQ(params.get('q') || ''), [params]);
   const r = useQuery({ queryKey: ['search', term], queryFn: () => api<Result>('search', { q: term }), enabled: term.length >= 2 });
-  const tanks = useQuery({ queryKey: ['storage'], queryFn: () => api<{ tanks: StorageTank[] }>('storageData'), enabled: term.length >= 2 }).data?.tanks || [];
+  const tanks: StorageTank[] = useStorage().data?.tanks || [];
   const d = r.data;
   const counts = { inv: d?.inventory.length || 0, ord: d?.orders.length || 0, cell: d?.cells.length || 0, eco: d?.ecoli.length || 0 };
   const total = counts.inv + counts.ord + counts.cell + counts.eco;

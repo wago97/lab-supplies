@@ -181,6 +181,15 @@ export class SheetsDb implements Db {
     s.appended = s.appended.filter((r) => r.id !== id);
     s.rewrite = true;
   }
+  removeWhere<K extends TableName>(t: K, pred: (r: RowTypes[K]) => boolean): number {
+    if (!this.inTx) throw new Error('쓰기는 transact 안에서만 할 수 있습니다.');
+    const s = this.load(t);
+    const before = s.rows!.length;
+    s.rows = s.rows!.filter((r) => !pred(r));
+    s.appended = s.appended.filter((r) => !pred(r));
+    if (s.rows.length !== before) s.rewrite = true;
+    return before - s.rows.length;
+  }
 
   private encode(t: TableName, header: string[], row: any): string[] {
     const types = SCHEMA[t] as Record<string, string>;

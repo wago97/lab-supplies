@@ -1,0 +1,68 @@
+import { describe, it, expect } from 'vitest';
+import { makeEnv } from './helpers';
+import { parsePlace, convertCellSheets, normDate } from '../src/domain/cellImport';
+import { SEED_TANKS } from '../src/seed';
+import { unpack } from '../src/domain/pack';
+
+const tanks = SEED_TANKS.map((t, i) => ({ ...t, id: `tank_${t.building}_${i + 1}`, active: true, sort_order: i + 1 })) as any[];
+const car = tanks.find((t) => t.building === '20' && t.name === 'CAR Tank').id;
+const t4 = tanks.find((t) => t.building === '20' && t.name === 'Tank4').id;
+const s81 = tanks.find((t) => t.building === '81' && t.name === 'S Tank').id;
+
+describe('위치 읽기', () => {
+  it('여러 표기를 자리로 바꾼다', () => {
+    expect(parsePlace('20 CAR tank_Rack4_Box2_2-4, 7, 8', tanks, '20').places).toEqual([{ tank_id: car, rack: 4, box: 2, positions: [2, 3, 4, 7, 8] }]);
+    expect(parsePlace('20 sTank4_Rack3_Cane7_site 5, Cane11_site4', tanks, '20').places).toEqual([
+      { tank_id: t4, rack: 3, box: 7, positions: [5] }, { tank_id: t4, rack: 3, box: 11, positions: [4] }]);
+    expect(parsePlace('81 sTank_Rack2_Box1__46, 55', tanks, '81').places).toEqual([{ tank_id: s81, rack: 2, box: 1, positions: [46, 55] }]);
+    expect(parsePlace('20 LTank_Rack1_Box7_64~68', tanks, '20').places[0].positions).toEqual([64, 65, 66, 67, 68]);
+    expect(parsePlace('20 sTank4_Rack_1_Cane23_site4, 5', tanks, '20').places).toEqual([{ tank_id: t4, rack: 1, box: 23, positions: [4, 5] }]);
+    expect(parsePlace('20_LTank_Rackack1_Boxox1_23-24', tanks, '20').places[0]).toMatchObject({ rack: 1, box: 1, positions: [23, 24] });
+    expect(parsePlace('82 LTank_Rack1_Box7_58', tanks, '81').building).toBe('81');
+    expect(parsePlace('20 CAR tank_Rack1_Box10_14', tanks, '20').error).toMatch(/Box10/);
+    expect(parsePlace('81 LTank_Rack4_Box8_41-32', tanks, '81').error).toMatch(/범위/);
+  });
+  it('날짜', () => {
+    expect([normDate(20220528), normDate('2022.08.20'), normDate('21.08.09'), normDate('201606XX'), normDate('')]).toEqual(['2022-05-28', '2022-08-20', '2021-08-09', '2016-06-01', '']);
+  });
+});
+
+const list = (rows: unknown[][]) => ({ name: '20동 cell list total', rows: [['일자', '명칭', 'passage', '보관량', '비고', 'Stable', '위치', '취급자'], ...rows] });
+
+describe('시트 바꾸기', () => {
+  it('같은 자리를 적은 줄이 여럿이면 박스 지도 이름과 맞는 줄에 준다', () => {
+    const map = { name: '20동 세부', rows: [[null, null, 1, 2, 3], ['20\nCAR\nRack1\nBox1', 1, 'HeLa', 'A549', '']] };
+    const r = convertCellSheets([list([
+      [20240101, 'A549 old', 'P1', 2, '', '', '20 CAR tank_Rack1_Box1_1, 2', '김'],
+      [20240201, 'HeLa', 'P2', 1, '', 'S', '20 CAR tank_Rack1_Box1_1', '이'],
+    ]), map], tanks, '2026-12-09T10:00:00+09:00', { mapOnly: true });
+    const owner = (pos: number) => r.lots.find((l) => l.id === r.vials.find((v) => v.position === pos)!.lot_id)!.name;
+    expect([owner(1), owner(2)]).toEqual(['HeLa', 'A549 old']);
+    expect(r.lots.find((l) => l.name === 'HeLa')!.stable).toBe(true);
+    expect(r.problems.some((p) => p.row === 2 && /여럿/.test(p.msg))).toBe(true);
+  });
+  it('지도에만 있는 자리는 고르면 이름만 있는 세포로 들어간다', () => {
+    const map = { name: '20동 세부', rows: [[null, null, 1, 2, 3], ['20\nCAR\nRack1\nBox1', 1, '', '', 'Jurkat']] };
+    const a = convertCellSheets([list([[20240101, 'X', '', 1, '', '', '20 CAR tank_Rack1_Box1_1', '']]), map], tanks, '2026-12-09T10:00:00+09:00');
+    expect([a.mapOnly, a.vials.length]).toEqual([1, 1]);
+    const b = convertCellSheets([list([[20240101, 'X', '', 1, '', '', '20 CAR tank_Rack1_Box1_1', '']]), map], tanks, '2026-12-09T10:00:00+09:00', { mapOnly: true });
+    expect(b.lots.map((l) => l.name)).toEqual(['X', 'Jurkat']);
+  });
+});
+
+describe('가져오기', () => {
+  it('넣고, 다시 넣기는 replace로만, 앱에 있는 자리와 겹치면 막는다', () => {
+    const env = makeEnv();
+    const tk = env.db.all('storage_tanks');
+    const conv = convertCellSheets([list([[20240101, 'X', 'P3', 2, '', '', '20 CAR tank_Rack1_Box1_1, 2', '김']])], tk, '2026-12-09T10:00:00+09:00');
+    env.db.transact(() => env.db.update('users', 'u_officer', { roles: ['site_admin'] }));
+    const adm = env.as('u_officer');
+    expect(adm('storage.importCells', { lots: conv.lots, vials: conv.vials, logs: conv.logs })).toMatchObject({ lots: 1, vials: 2 });
+    expect(() => adm('storage.importCells', { lots: conv.lots, vials: conv.vials, logs: conv.logs })).toThrow(/이미 가져온/);
+    expect(adm('storage.importCells', { lots: conv.lots, vials: conv.vials, logs: conv.logs, replace: true })).toMatchObject({ replaced: 1 });
+    expect(env.db.all('cell_vials').length).toBe(2);
+    const d = adm('storageData');
+    expect(unpack<any>(d.lots)[0]).toMatchObject({ name: 'X', migrated: true });
+    expect(() => env.as('u_member')('storage.importCells', { lots: conv.lots, vials: conv.vials, logs: conv.logs })).toThrow();
+  });
+});

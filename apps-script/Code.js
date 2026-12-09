@@ -2111,6 +2111,12 @@ ${ctx.appUrl}` });
     return null;
   }
 
+  // server/src/domain/pack.ts
+  function pack(rows) {
+    const c = rows.length ? Object.keys(rows[0]) : [];
+    return { c, r: rows.map((x) => c.map((k) => x[k])) };
+  }
+
   // server/src/handlers/storage.ts
   function getStorageSettings(ctx) {
     var _a;
@@ -2128,13 +2134,14 @@ ${ctx.appUrl}` });
     return {
       settings: getStorageSettings(ctx),
       tanks: ctx.db.all("storage_tanks").slice().sort((a, b) => a.sort_order - b.sort_order),
-      lots: ctx.db.all("cell_lots"),
-      vials: ctx.db.all("cell_vials").filter((v) => !v.take_log_id),
+      // 큰 목록은 열 이름을 한 번만 보내는 형태로 (브라우저에서 useStorage가 풀어 쓴다)
+      lots: pack(ctx.db.all("cell_lots")),
+      vials: pack(ctx.db.all("cell_vials").filter((v) => !v.take_log_id)),
       pending: reqs.filter((r) => r.status === "pending"),
       mine: reqs.filter((r) => r.requester_id === ctx.user.id).sort((a, b) => b.requested_at.localeCompare(a.requested_at)),
-      stocks: ctx.db.all("ecoli_stocks").filter((s2) => s2.quantity > 0),
-      cellLogs: ctx.db.all("cell_logs").slice().sort((a, b) => b.created_at.localeCompare(a.created_at)),
-      ecoliLogs: ctx.db.all("ecoli_logs").slice().sort((a, b) => b.created_at.localeCompare(a.created_at)),
+      stocks: pack(ctx.db.all("ecoli_stocks").filter((s2) => s2.quantity > 0)),
+      cellLogs: pack(ctx.db.all("cell_logs").slice().sort((a, b) => b.created_at.localeCompare(a.created_at))),
+      ecoliLogs: pack(ctx.db.all("ecoli_logs").slice().sort((a, b) => b.created_at.localeCompare(a.created_at))),
       enrollment: Object.fromEntries(ctx.db.all("users").map((u) => [u.id, u.enrollment])),
       canApprove: admin
     };
@@ -2508,6 +2515,44 @@ ${ctx.appUrl}` });
     const order2 = ctx.db.all("storage_tanks").length + 1;
     return { tank: ctx.db.insert("storage_tanks", { id: newId("tank"), sort_order: order2, ...fields }) };
   }
+  function importCells(ctx, p) {
+    if (!ctx.scope.siteAdmin) fail("forbidden", "기존 시트 가져오기는 사이트 관리자만 합니다.");
+    const lots = Array.isArray(p.lots) ? p.lots : [];
+    const vials = Array.isArray(p.vials) ? p.vials : [];
+    const logs = Array.isArray(p.logs) ? p.logs : [];
+    if (!lots.length || !vials.length) fail("bad_input", "가져올 세포가 없습니다.");
+    const isMig = (id) => typeof id === "string" && id.startsWith("mig");
+    if (![...lots, ...vials, ...logs].every((x) => isMig(x.id))) fail("bad_input", "가져오기 데이터 형식이 맞지 않습니다.");
+    const oldLots = new Set(ctx.db.all("cell_lots").filter((l) => l.migrated || isMig(l.id)).map((l) => l.id));
+    if (oldLots.size) {
+      if (!p.replace) fail("bad_input", `이미 가져온 세포가 ${oldLots.size}종 있습니다. 다시 가져오려면 ‘전에 가져온 것을 지우고 다시 넣기’를 고르세요.`);
+      const used = ctx.db.all("cell_vials").filter((v) => oldLots.has(v.lot_id) && v.take_log_id).length;
+      const pend = ctx.db.all("storage_requests").filter((r) => r.status === "pending" && r.target === "cell" && oldLots.has(r.lot_id)).length;
+      if (used || pend) fail("bad_input", `가져온 세포로 이미 Take out 기록(${used}건)이나 승인 대기 신청(${pend}건)이 있어 다시 가져올 수 없습니다.`);
+      ctx.db.removeWhere("cell_vials", (v) => oldLots.has(v.lot_id));
+      ctx.db.removeWhere("cell_logs", (l) => oldLots.has(l.lot_id));
+      ctx.db.removeWhere("cell_lots", (l) => oldLots.has(l.id));
+    }
+    const tanks = new Map(ctx.db.all("storage_tanks").map((t) => [t.id, t]));
+    const busy = /* @__PURE__ */ new Set();
+    ctx.db.all("cell_vials").filter((v) => !v.take_log_id).forEach((v) => busy.add(`${v.tank_id}|${v.rack}|${v.box}|${v.position}`));
+    ctx.db.all("storage_requests").filter((r) => r.status === "pending" && r.target === "cell" && r.action === "put_in").forEach((r) => (r.places || []).forEach((pl) => pl.positions.forEach((pos) => busy.add(`${pl.tank_id}|${pl.rack}|${pl.box}|${pos}`))));
+    const lotIds = new Set(lots.map((l) => l.id));
+    const clash = [];
+    for (const v of vials) {
+      const t = tanks.get(v.tank_id);
+      if (!t || !lotIds.has(v.lot_id)) fail("bad_input", "가져오기 데이터의 탱크나 세포가 앱과 맞지 않습니다. 새로고침 후 다시 해 주세요.");
+      const k = `${v.tank_id}|${v.rack}|${v.box}|${v.position}`;
+      if (busy.has(k)) clash.push(placeLabel(t, v.rack, v.box, v.position));
+      busy.add(k);
+    }
+    if (clash.length) fail("bad_input", `앱에 이미 있는 자리와 겹칩니다 (${clash.slice(0, 5).join(", ")}${clash.length > 5 ? ` 외 ${clash.length - 5}곳` : ""}). 새로고침 후 미리보기를 다시 만들어 주세요.`);
+    for (const l of lots) ctx.db.insert("cell_lots", { ...l, migrated: true, created_by: "" });
+    for (const l of logs) ctx.db.insert("cell_logs", { ...l, approved_by: ctx.user.id });
+    for (const v of vials) ctx.db.insert("cell_vials", { ...v, take_log_id: "" });
+    audit(ctx, "storage", "cell_import", "import", String(oldLots.size), `${lots.length} lots · ${vials.length} vials`);
+    return { lots: lots.length, vials: vials.length, replaced: oldLots.size };
+  }
 
   // server/src/router.ts
   var R = (fn) => ({ fn, write: false });
@@ -2571,6 +2616,7 @@ ${ctx.appUrl}` });
     "storage.reject": W(reject2),
     "storage.settings": W(saveSettings),
     "tank.save": W(tankSave),
+    "storage.importCells": W(importCells),
     emailPreview: R(preview),
     "notify.send": W(send),
     notifyHistory: R(history),
@@ -2834,6 +2880,15 @@ ${ctx.appUrl}` });
       s2.rows = s2.rows.filter((r) => r.id !== id);
       s2.appended = s2.appended.filter((r) => r.id !== id);
       s2.rewrite = true;
+    }
+    removeWhere(t, pred) {
+      if (!this.inTx) throw new Error("쓰기는 transact 안에서만 할 수 있습니다.");
+      const s2 = this.load(t);
+      const before = s2.rows.length;
+      s2.rows = s2.rows.filter((r) => !pred(r));
+      s2.appended = s2.appended.filter((r) => !pred(r));
+      if (s2.rows.length !== before) s2.rewrite = true;
+      return before - s2.rows.length;
     }
     encode(t, header, row) {
       const types = SCHEMA[t];

@@ -70,8 +70,12 @@ function StatusTab({ d, onPutIn, onTake, initialQ }: { d: StorageData; onPutIn: 
   const occ = useMemo(() => occupancy(d.vials, d.pending), [d]);
   const t = term.trim().toLowerCase().replace(/\s+/g, '');
   const isMine = (l: CellLot) => l.created_by === me.user.id || (l.migrated && l.maker === me.user.name);
-  const shown = lots.filter((x) => (!b || x.lot.building === b) && (!mine || isMine(x.lot)) &&
-    (!t || `${x.lot.name}${x.lot.insert_gene}${x.lot.maker}${placeLines(vialsToPlaces(x.vials), d.tanks).map((p) => p.label).join('')}`.toLowerCase().replace(/\s+/g, '').includes(t)));
+  // 검색용 글은 한 번만 만든다 (세포가 수천 종이어도 입력이 끊기지 않게)
+  const hay = useMemo(() => new Map(lots.map((x) => [x.lot.id, `${x.lot.name}${x.lot.insert_gene}${x.lot.maker}${x.lot.note}${placeLines(vialsToPlaces(x.vials), d.tanks).map((p) => p.label).join('')}`.toLowerCase().replace(/\s+/g, '')])), [lots, d.tanks]);
+  const shown = useMemo(() => lots.filter((x) => (!b || x.lot.building === b) && (!mine || isMine(x.lot)) && (!t || hay.get(x.lot.id)!.includes(t))), [lots, b, mine, t, hay]);
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [b, mine, t]);
+  const pageRows = shown.slice(page * PAGE, page * PAGE + PAGE);
   const pendingCell = d.pending.filter((r) => r.target === 'cell');
   const vialsIn = (bb: string) => lots.filter((x) => !bb || x.lot.building === bb).reduce((n, x) => n + x.vials.length, 0);
   const current = lots.find((x) => x.lot.id === selLot) || shown[0];
@@ -112,7 +116,7 @@ function StatusTab({ d, onPutIn, onTake, initialQ }: { d: StorageData; onPutIn: 
           <table className="tbl" style={{ minWidth: 1510, fontSize: 13 }}>
             <thead><tr><th>일자</th><th>명칭</th><th>passage</th><th>Selection marker</th><th>숙주생물체</th><th>삽입유전자</th><th>공여생물체</th><th>보관장소 (시설번호)</th><th>시설등급</th><th>비고</th><th>Stable 여부</th><th>보관위치</th><th>생산자</th><th>책임자</th><th className="right">꺼내기</th></tr></thead>
             <tbody>
-              {shown.map(({ lot, vials, held }) => {
+              {pageRows.map(({ lot, vials, held }) => {
                 const remain = vials.length - held;
                 return (
                   <tr key={lot.id} style={current?.lot.id === lot.id ? { background: '#F7F9FD' } : undefined}>
@@ -150,6 +154,7 @@ function StatusTab({ d, onPutIn, onTake, initialQ }: { d: StorageData; onPutIn: 
             ? <div className="empty"><b>{buildingLabel(b)} cell list는 업데이트 예정입니다</b>{d.settings.upcoming[b] || ''} 시설번호 · 탱크 구성 · 보관 목록을 올릴 예정입니다. 그때까지 {buildingLabel(b)}은 조회와 신청을 할 수 없습니다.</div>
             : <div className="empty"><b>조건에 맞는 세포가 없습니다</b>{lots.length ? '검색어나 동 선택을 바꿔 보세요.' : 'Put in 신청이 승인되면 여기에 나타납니다.'}</div>)}
         </div>
+        <Pager total={shown.length} page={page} setPage={setPage} unit="종" />
       </section>
       {current && box && tank && (
         <section id="boxmap" className="card pad row" style={{ alignItems: 'flex-start', gap: 28 }}>
@@ -499,6 +504,8 @@ function LogTab({ d }: { d: StorageData }) {
   const t = term.trim().toLowerCase();
   const inP = d.cellLogs.filter((l) => inPeriod(period, l.created_at));
   const rows = inP.filter((l) => (!kind || l.action === kind) && (!t || `${name(l.user_id)} ${l.name} ${l.insert_gene}`.toLowerCase().includes(t)));
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [period, kind, t]);
   const exportRows = () => {
     const file = `Cell기록_${ymd()}.xlsx`;
     exportList('cell_logs', file, [{ name: 'User list', rows: [
@@ -521,7 +528,7 @@ function LogTab({ d }: { d: StorageData }) {
       <div className="tbl-wrap">
         <table className="tbl" style={{ minWidth: 1502, fontSize: 13 }}>
           <thead><tr><th>타임스탬프</th><th>기입자</th><th>Put in / Take out</th><th>명칭</th><th>passage</th><th>Selection marker</th><th>숙주생물체</th><th>삽입유전자</th><th>공여생물체</th><th>비고</th><th>보관위치 · vial 수</th><th>승인</th></tr></thead>
-          <tbody>{rows.map((l) => (
+          <tbody>{rows.slice(page * PAGE, page * PAGE + PAGE).map((l) => (
             <tr key={l.id}>
               <td className="mono small">{ts(l.created_at)}</td><td>{name(l.user_id) || '이관'}</td>
               <td><Pill {...KIND_PILL[l.action]} sm>{KIND_PILL[l.action].label}</Pill></td>
@@ -533,8 +540,27 @@ function LogTab({ d }: { d: StorageData }) {
         </table>
         {!rows.length && <div className="empty"><b>조건에 맞는 기록이 없습니다</b>기간이나 검색어를 바꿔 보세요.</div>}
       </div>
+      <Pager total={rows.length} page={page} setPage={setPage} unit="건" />
       <div className="note" style={{ margin: '0 24px 16px' }}>승인된 신청만 기록에 남습니다. 타임스탬프는 신청한 시각이고, 승인한 사람과 시각이 함께 남습니다. 기록은 고치거나 지울 수 없어서, 잘못된 기록은 반대 신청(Put in ↔ Take out)으로 바로잡습니다. 보관 현황은 이 기록을 차례로 적용한 결과입니다.</div>
     </section>
   );
 }
 
+
+const PAGE = 100;
+/** 많은 줄을 100줄씩 나눠 보여 준다 */
+function Pager({ total, page, setPage, unit }: { total: number; page: number; setPage: (n: number) => void; unit: string }) {
+  if (total <= PAGE) return null;
+  const last = Math.ceil(total / PAGE) - 1;
+  return (
+    <div className="row" style={{ padding: '12px 24px', borderTop: '1px solid #ECE8DE', gap: 8 }}>
+      <span className="small muted">{total.toLocaleString()}{unit} 중 {(page * PAGE + 1).toLocaleString()}–{Math.min(total, page * PAGE + PAGE).toLocaleString()}</span>
+      <div className="grow" />
+      <button className="btn ghost sm" disabled={page === 0} onClick={() => setPage(0)}>처음</button>
+      <button className="btn ghost sm" disabled={page === 0} onClick={() => setPage(page - 1)}>이전</button>
+      <span className="small mono">{page + 1} / {last + 1}</span>
+      <button className="btn outline sm" disabled={page >= last} onClick={() => setPage(page + 1)}>다음</button>
+      <button className="btn ghost sm" disabled={page >= last} onClick={() => setPage(last)}>끝</button>
+    </div>
+  );
+}
