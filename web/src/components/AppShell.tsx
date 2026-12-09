@@ -107,6 +107,7 @@ export function AppShell() {
             </>
           )}
           <p className="help">역할에 따라 메뉴가 달라집니다. 승인함 · 입고는 팀장 · 공용물품 관리자 · 동장, 최종 주문장 · 알림 보내기 · 보관 신청 승인은 행정담당자와 사이트 관리자에게 보입니다.</p>
+          <p className="help mono" style={{ marginTop: 4 }}>버전 {__BUILD__}</p>
         </nav>
         <main className="main">
           <Outlet />
