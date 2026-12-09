@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { pastCatalogQuery } from '../lib/pastCatalog';
 import { useAct, useSession } from '../lib/session';
 import { useConfirm } from '../components/Confirm';
 import { useCurrentRound } from '../components/AppShell';
@@ -17,6 +18,23 @@ type Form = {
   project_tag: string; storage_temp: Temp; note: string; requester_quote_price: string;
 };
 const EMPTY: Form = { product_name: '', cat_no: '', brand: '', size: '', quantity: '1', product_group: '', exp_type: '', project_tag: '', storage_temp: '', note: '', requester_quote_price: '' };
+/** 친 글자로 찾기: 품목명이 그 글자로 시작 → 단어가 시작 → 품목명에 들어 있음 → Cat# · Brand, 같은 단계는 최근 주문 먼저 */
+function searchPast(list: Past[], term: string): Past[] {
+  const q = term.toLowerCase();
+  const out: [number, Past][] = [];
+  for (const g of list) {
+    const n = g.product_name.toLowerCase();
+    let r = -1;
+    if (n.startsWith(q)) r = 0;
+    else if (n.split(/[\s,()/\-_]+/).some((w) => w.startsWith(q))) r = 1;
+    else if (n.includes(q)) r = 2;
+    else if (`${g.cat_no} ${g.brand}`.toLowerCase().includes(q)) r = 3;
+    if (r >= 0) out.push([r, g]);
+  }
+  // 목록은 이미 최근 주문 순이므로 단계만 맞추면 된다 (stable sort)
+  return out.sort((a, b) => a[0] - b[0]).slice(0, 15).map((x) => x[1]);
+}
+
 type Past = { src?: 'order' | 'past'; product_name: string; cat_no: string; brand: string; size: string; product_group: string; storage_temp: Temp; exp_type: string; last_price: number | null; last_at: string };
 
 export function OrderRequest() {
@@ -49,13 +67,17 @@ export function OrderRequest() {
   const set = (k: keyof Form, v: string) => setF((x) => ({ ...x, [k]: v }));
   const opts = (type: string) => me.options.filter((o) => o.type === type && o.active);
 
-  // 이전 주문 찾기 (품명 · Cat#)
+  // 이전 주문 찾기 (품명 · Cat# · Brand): 화면을 열 때 전체 목록을 한 번 받아 두고 브라우저에서 바로 찾는다
+  const catalog = useQuery(pastCatalogQuery<Past>());
   useEffect(() => {
     const term = f.product_name.trim();
     if (term.length < 2 || pastPick?.product_name === term) { setPast([]); return; }
+    if (catalog.data) { setPast(searchPast(catalog.data, term)); return; }
+    if (!catalog.isError) return; // 목록을 받는 중이면 받은 뒤 다시 찾는다
+    // 서버가 옛 버전이면 예전 방식(칠 때마다 서버에서 찾기)
     const t = setTimeout(() => api<{ results: Past[] }>('pastLookup', { q: term }).then((r) => setPast(r.results)).catch(() => {}), 250);
     return () => clearTimeout(t);
-  }, [f.product_name, pastPick]);
+  }, [f.product_name, pastPick, catalog.data, catalog.isError]);
 
   // 재고의 '주문 신청'으로 들어온 경우: 구분 공용 · 그 사이트 · 재고 값으로 채운다
   // 여러 개(from=a,b,c)면 차례로: 하나 담으면 다음 품목이 채워진다

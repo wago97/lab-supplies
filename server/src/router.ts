@@ -47,6 +47,7 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   me: R((ctx) => bootstrap(ctx)),
   myItems: R(orders.myItems),
   pastLookup: R(orders.pastLookup),
+  pastCatalog: R(orders.pastCatalog),
   pastCount: R(orders.pastCount),
   'past.import': W(orders.pastImport),
   'cart.add': W(orders.cartAdd),

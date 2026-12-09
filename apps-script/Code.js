@@ -704,6 +704,12 @@ ${ctx.appUrl}` });
     });
   }
 
+  // server/src/domain/pack.ts
+  function pack(rows) {
+    const c = rows.length ? Object.keys(rows[0]) : [];
+    return { c, r: rows.map((x) => c.map((k) => x[k])) };
+  }
+
   // server/src/domain/routing.ts
   function approverIdsOf(db, it) {
     if (it.kind === "common") {
@@ -903,10 +909,8 @@ ${ctx.appUrl}` });
     const sent = notifyItems(ctx, "submit", [r], !!p.email);
     return { item: r, ...sent };
   }
-  function pastLookup(ctx, p) {
-    const q = String((p == null ? void 0 : p.q) || "").trim().toLowerCase();
-    if (q.length < 2) return { results: [] };
-    const last = buildLastPriceMap(ctx.db.all("order_items"));
+  var pastKey = (cat, name) => cat || `name:${name.toLowerCase()}`;
+  function pastHits(ctx, q) {
     const seen = /* @__PURE__ */ new Map();
     const offer = (key, hit) => {
       const prev = seen.get(key);
@@ -914,14 +918,35 @@ ${ctx.appUrl}` });
     };
     for (const it of ctx.db.all("order_items")) {
       if (it.status === "cart" || it.status === "canceled") continue;
-      const hay = `${it.product_name} ${it.cat_no} ${it.brand}`.toLowerCase();
-      if (!hay.includes(q)) continue;
-      offer(it.cat_no_norm || `name:${it.product_name.toLowerCase()}`, { at: (it.requested_at || it.created_at || "").slice(0, 10), order: it });
+      if (q && !`${it.product_name} ${it.cat_no} ${it.brand}`.toLowerCase().includes(q)) continue;
+      offer(pastKey(it.cat_no_norm, it.product_name), { at: (it.requested_at || it.created_at || "").slice(0, 10), order: it });
     }
     for (const x of ctx.db.all("past_items")) {
-      if (!`${x.product_name} ${x.cat_no} ${x.brand || ""}`.toLowerCase().includes(q)) continue;
-      offer(x.cat_no_norm || `name:${x.product_name.toLowerCase()}`, { at: x.ordered_at || "", past: x });
+      if (q && !`${x.product_name} ${x.cat_no} ${x.brand || ""}`.toLowerCase().includes(q)) continue;
+      offer(pastKey(x.cat_no_norm, x.product_name), { at: x.ordered_at || "", past: x });
     }
+    return Array.from(seen.values());
+  }
+  function pastRow(ctx, h, last) {
+    var _a, _b, _c, _d;
+    const it = h.order, x = h.past;
+    return it ? {
+      src: "order",
+      product_name: it.product_name,
+      cat_no: it.cat_no,
+      brand: it.brand,
+      size: it.size,
+      product_group: it.product_group,
+      storage_temp: it.storage_temp,
+      exp_type: it.exp_type,
+      last_price: it.cat_no_norm ? (_b = (_a = last.get(it.cat_no_norm)) == null ? void 0 : _a.price) != null ? _b : null : null,
+      last_at: it.cat_no_norm ? (_d = (_c = last.get(it.cat_no_norm)) == null ? void 0 : _c.at) != null ? _d : "" : ""
+    } : { src: "past", product_name: x.product_name, cat_no: x.cat_no, brand: x.brand || "", size: "", product_group: "", storage_temp: x.storage_temp, exp_type: "", last_price: null, last_at: h.at };
+  }
+  function pastLookup(ctx, p) {
+    const q = String((p == null ? void 0 : p.q) || "").trim().toLowerCase();
+    if (q.length < 2) return { results: [] };
+    const last = buildLastPriceMap(ctx.db.all("order_items"));
     const rank = (h) => {
       var _a, _b;
       const n = (((_a = h.order) == null ? void 0 : _a.product_name) || ((_b = h.past) == null ? void 0 : _b.product_name) || "").toLowerCase();
@@ -930,22 +955,12 @@ ${ctx.appUrl}` });
       if (n.includes(q)) return 2;
       return 3;
     };
-    const results = Array.from(seen.values()).sort((a, b) => rank(a) - rank(b) || b.at.localeCompare(a.at)).slice(0, 15).map(({ order: it, past: x, at }) => {
-      var _a, _b, _c, _d;
-      return it ? {
-        src: "order",
-        product_name: it.product_name,
-        cat_no: it.cat_no,
-        brand: it.brand,
-        size: it.size,
-        product_group: it.product_group,
-        storage_temp: it.storage_temp,
-        exp_type: it.exp_type,
-        last_price: it.cat_no_norm ? (_b = (_a = last.get(it.cat_no_norm)) == null ? void 0 : _a.price) != null ? _b : null : null,
-        last_at: it.cat_no_norm ? (_d = (_c = last.get(it.cat_no_norm)) == null ? void 0 : _c.at) != null ? _d : "" : ""
-      } : { src: "past", product_name: x.product_name, cat_no: x.cat_no, brand: x.brand || "", size: "", product_group: "", storage_temp: x.storage_temp, exp_type: "", last_price: null, last_at: at };
-    });
+    const results = pastHits(ctx, q).sort((a, b) => rank(a) - rank(b) || b.at.localeCompare(a.at)).slice(0, 15).map((h) => pastRow(ctx, h, last));
     return { results };
+  }
+  function pastCatalog(ctx) {
+    const last = buildLastPriceMap(ctx.db.all("order_items"));
+    return { items: pack(pastHits(ctx, "").sort((a, b) => b.at.localeCompare(a.at)).map((h) => pastRow(ctx, h, last))) };
   }
   function pastImport(ctx, p) {
     requireAdmin(ctx);
@@ -2240,12 +2255,6 @@ ${ctx.appUrl}` });
     return null;
   }
 
-  // server/src/domain/pack.ts
-  function pack(rows) {
-    const c = rows.length ? Object.keys(rows[0]) : [];
-    return { c, r: rows.map((x) => c.map((k) => x[k])) };
-  }
-
   // server/src/handlers/storage.ts
   function getStorageSettings(ctx) {
     var _a;
@@ -2716,6 +2725,7 @@ ${ctx.appUrl}` });
     me: R((ctx) => bootstrap(ctx)),
     myItems: R(myItems),
     pastLookup: R(pastLookup),
+    pastCatalog: R(pastCatalog),
     pastCount: R(pastCount),
     "past.import": W(pastImport),
     "cart.add": W(cartAdd),

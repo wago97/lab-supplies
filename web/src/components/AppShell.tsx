@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { pastCatalogQuery } from '../lib/pastCatalog';
 import { api, MOCK } from '../api/client';
 import { roleLabel, useSession } from '../lib/session';
 import { Icon } from './Icons';
@@ -45,6 +46,9 @@ export function AppShell() {
   const cur = useCurrentRound();
   const inbox = useQuery({ queryKey: ['inbox'], queryFn: () => api<{ unread: number }>('inbox'), refetchInterval: 120_000 });
   const todo = useTodo().data;
+  // 품목명 자동완성 목록을 미리 받아 둔다 (주문 요청에서 바로 찾도록)
+  const qc = useQueryClient();
+  useEffect(() => { void qc.prefetchQuery(pastCatalogQuery()); }, [qc]);
   const s = me.scope;
   const admin = isAdminish(s);
   const approver = hasApproval(s);

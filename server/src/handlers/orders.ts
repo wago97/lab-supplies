@@ -8,6 +8,7 @@ import { assertMove } from '../domain/transitions';
 import { audit } from '../domain/audit';
 import { cleanItemInput, itemsWithRef, loadItem, loadItems, patchItem, requireAdmin, stockMap } from './common';
 import { catNorm } from '../domain/catNorm';
+import { pack } from '../domain/pack';
 import { notifyItems } from './notices';
 import { buildLastPriceMap, refPriceOf } from '../domain/refPrice';
 
@@ -125,46 +126,63 @@ export function resubmit(ctx: Ctx, p: any) {
 }
 
 /** 이전 주문 자동완성: 품명/Cat#로 검색, 같은 Cat#는 가장 최근 것 하나 */
-export function pastLookup(ctx: Ctx, p: any) {
-  const q = String(p?.q || '').trim().toLowerCase();
-  if (q.length < 2) return { results: [] };
-  const last = buildLastPriceMap(ctx.db.all('order_items'));
-  type Hit = { at: string; order?: OrderItem; past?: PastItem };
-  const seen = new Map<string, Hit>();
-  const offer = (key: string, hit: Hit) => {
+type PastHit = { at: string; order?: OrderItem; past?: PastItem };
+const pastKey = (cat: string, name: string) => cat || `name:${name.toLowerCase()}`;
+
+/** 앱 주문 + 예전 주문 목록을 품목마다 가장 최근 한 줄로 (q가 있으면 그 글자가 들어간 것만) */
+function pastHits(ctx: Ctx, q: string): PastHit[] {
+  const seen = new Map<string, PastHit>();
+  const offer = (key: string, hit: PastHit) => {
     const prev = seen.get(key);
     if (!prev || hit.at > prev.at) seen.set(key, hit);
   };
   for (const it of ctx.db.all('order_items')) {
     if (it.status === 'cart' || it.status === 'canceled') continue;
-    const hay = `${it.product_name} ${it.cat_no} ${it.brand}`.toLowerCase();
-    if (!hay.includes(q)) continue;
-    offer(it.cat_no_norm || `name:${it.product_name.toLowerCase()}`, { at: (it.requested_at || it.created_at || '').slice(0, 10), order: it });
+    if (q && !`${it.product_name} ${it.cat_no} ${it.brand}`.toLowerCase().includes(q)) continue;
+    offer(pastKey(it.cat_no_norm, it.product_name), { at: (it.requested_at || it.created_at || '').slice(0, 10), order: it });
   }
   // 예전 주문 목록에서 가져온 품목: 앱 주문보다 최근이면 그것을 쓴다
   for (const x of ctx.db.all('past_items')) {
-    if (!`${x.product_name} ${x.cat_no} ${x.brand || ''}`.toLowerCase().includes(q)) continue;
-    offer(x.cat_no_norm || `name:${x.product_name.toLowerCase()}`, { at: x.ordered_at || '', past: x });
+    if (q && !`${x.product_name} ${x.cat_no} ${x.brand || ''}`.toLowerCase().includes(q)) continue;
+    offer(pastKey(x.cat_no_norm, x.product_name), { at: x.ordered_at || '', past: x });
   }
+  return Array.from(seen.values());
+}
+
+function pastRow(ctx: Ctx, h: PastHit, last: ReturnType<typeof buildLastPriceMap>) {
+  const it = h.order, x = h.past;
+  return it
+    ? {
+      src: 'order' as const, product_name: it.product_name, cat_no: it.cat_no, brand: it.brand, size: it.size, product_group: it.product_group,
+      storage_temp: it.storage_temp, exp_type: it.exp_type, last_price: it.cat_no_norm ? last.get(it.cat_no_norm)?.price ?? null : null,
+      last_at: it.cat_no_norm ? last.get(it.cat_no_norm)?.at ?? '' : '',
+    }
+    : { src: 'past' as const, product_name: x!.product_name, cat_no: x!.cat_no, brand: x!.brand || '', size: '', product_group: '', storage_temp: x!.storage_temp, exp_type: '', last_price: null, last_at: h.at };
+}
+
+export function pastLookup(ctx: Ctx, p: any) {
+  const q = String(p?.q || '').trim().toLowerCase();
+  if (q.length < 2) return { results: [] };
+  const last = buildLastPriceMap(ctx.db.all('order_items'));
   // 순서: 품목명이 친 글자로 시작 → 단어가 그 글자로 시작 → 품목명에 들어 있음 → Cat# 등, 같은 단계에서는 최근 주문 먼저
-  const rank = (h: Hit) => {
+  const rank = (h: PastHit) => {
     const n = (h.order?.product_name || h.past?.product_name || '').toLowerCase();
     if (n.startsWith(q)) return 0;
     if (n.split(/[\s,()/\-_]+/).some((w) => w.startsWith(q))) return 1;
     if (n.includes(q)) return 2;
     return 3;
   };
-  const results = Array.from(seen.values())
+  const results = pastHits(ctx, q)
     .sort((a, b) => rank(a) - rank(b) || b.at.localeCompare(a.at))
     .slice(0, 15)
-    .map(({ order: it, past: x, at }) => it
-      ? {
-        src: 'order' as const, product_name: it.product_name, cat_no: it.cat_no, brand: it.brand, size: it.size, product_group: it.product_group,
-        storage_temp: it.storage_temp, exp_type: it.exp_type, last_price: it.cat_no_norm ? last.get(it.cat_no_norm)?.price ?? null : null,
-        last_at: it.cat_no_norm ? last.get(it.cat_no_norm)?.at ?? '' : '',
-      }
-      : { src: 'past' as const, product_name: x!.product_name, cat_no: x!.cat_no, brand: x!.brand || '', size: '', product_group: '', storage_temp: x!.storage_temp, exp_type: '', last_price: null, last_at: at });
+    .map((h) => pastRow(ctx, h, last));
   return { results };
+}
+
+/** 자동완성용 전체 목록: 주문 요청 화면을 열 때 한 번 받아 두고 브라우저에서 바로 찾는다 */
+export function pastCatalog(ctx: Ctx) {
+  const last = buildLastPriceMap(ctx.db.all('order_items'));
+  return { items: pack(pastHits(ctx, '').sort((a, b) => b.at.localeCompare(a.at)).map((h) => pastRow(ctx, h, last))) };
 }
 
 /** 예전 주문 목록 가져오기: 자동완성용 품목을 통째로 바꾼다 (행정담당자 · 사이트 관리자) */
