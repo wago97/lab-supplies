@@ -182,7 +182,22 @@ export function pastLookup(ctx: Ctx, p: any) {
 /** 자동완성용 전체 목록: 주문 요청 화면을 열 때 한 번 받아 두고 브라우저에서 바로 찾는다 */
 export function pastCatalog(ctx: Ctx) {
   const last = buildLastPriceMap(ctx.db.all('order_items'));
-  return { items: pack(pastHits(ctx, '').sort((a, b) => b.at.localeCompare(a.at)).map((h) => pastRow(ctx, h, last))) };
+  // 내가 주문했던 품목: 앱에서 내가 요청한 주문 + 예전 주문장의 주문자 이름이 나와 같은 품목 (그 품목을 내가 마지막으로 주문한 날)
+  const mine = new Map<string, string>();
+  const me = ctx.user.name.trim();
+  const mark = (k: string, at: string) => { if (at >= (mine.get(k) ?? '')) mine.set(k, at); };
+  for (const it of ctx.db.all('order_items')) {
+    if (it.requester_id !== ctx.user.id || it.status === 'cart' || it.status === 'canceled') continue;
+    mark(pastKey(it.cat_no_norm, it.product_name), (it.requested_at || it.created_at || '').slice(0, 10));
+  }
+  for (const x of ctx.db.all('past_items')) {
+    if (me && (x.orderers || '').split(',').some((v) => v.trim() === me)) mark(pastKey(x.cat_no_norm, x.product_name), x.ordered_at || '');
+  }
+  const rows = pastHits(ctx, '').sort((a, b) => b.at.localeCompare(a.at)).map((h) => {
+    const k = pastKey(h.order?.cat_no_norm || h.past?.cat_no_norm || '', h.order?.product_name || h.past?.product_name || '');
+    return { ...pastRow(ctx, h, last), mine_at: mine.has(k) ? mine.get(k) || '-' : '' };
+  });
+  return { items: pack(rows) };
 }
 
 /** 예전 주문 목록 가져오기 (행정담당자 · 사이트 관리자). 기본은 통째로 바꾸기, merge면 지금 목록에 더한다:
@@ -200,6 +215,7 @@ export function pastImport(ctx: Ctx, p: any) {
       product_name: name, cat_no: cat, cat_no_norm: catNorm(cat), brand: t(x.brand), size: t(x.size), product_group: t(x.product_group), exp_type: t(x.exp_type),
       storage_temp: (['RT', '4C', '-20C', '-80C', '-196C'].includes(x.storage_temp) ? x.storage_temp : '') as Temp,
       ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || '')) ? String(x.ordered_at) : '', source: String(x.source || '').slice(0, 100),
+      orderers: String(x.orderers || '').slice(0, 1000),
     };
   };
   const key = (x: { cat_no_norm: string; product_name: string }) => x.cat_no_norm || `name:${x.product_name.toLowerCase()}`;
@@ -218,6 +234,7 @@ export function pastImport(ctx: Ctx, p: any) {
     const [newer, older] = x.ordered_at >= cur.ordered_at ? [x, cur] : [cur, x];
     const next = { ...newer };
     for (const f of FIELDS) if (!next[f]) (next as any)[f] = older[f];
+    next.orderers = Array.from(new Set([...cur.orderers.split(','), ...x.orderers.split(',')].map((v) => v.trim()).filter(Boolean))).join(', ');
     if (JSON.stringify(next) !== JSON.stringify(cur)) updated++;
     merged.set(k, next);
   }

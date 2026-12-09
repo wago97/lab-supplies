@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeEnv } from './helpers';
+import { makeEnv, ITEM } from './helpers';
 import { parsePlace, convertCellSheets, normDate } from '../src/domain/cellImport';
 import { SEED_TANKS } from '../src/seed';
 import { unpack } from '../src/domain/pack';
@@ -134,5 +134,22 @@ describe('예전 주문 목록 더하기', () => {
     expect(r).toMatchObject({ items: 2, added: 1, updated: 1 });
     const t = env.db.all('past_items').find((x) => x.cat_no_norm === 'T1')!;
     expect([t.product_name, t.brand, t.size, t.storage_temp, t.ordered_at]).toEqual(['Tip new', 'SPL', 'box', 'RT', '2026-11-20']);
+  });
+});
+
+describe('내가 주문했던 품목', () => {
+  it('예전 주문장의 주문자 이름과 앱에서 내가 요청한 주문을 표시한다', () => {
+    const env = makeEnv();
+    const rows = [['Order Date', 'Product name', 'Cat#', 'Brand', '주문자'],
+      [20260101, 'Mine old', 'M-1', 'A', '김연구'], [20260301, 'Mine old', 'M-1', 'A', '이팀장'], [20260201, 'Not mine', 'N-1', 'B', '이팀장']];
+    const items = convertPastOrders([{ name: 'x', rows }], 'x.xlsx').items;
+    expect(items.find((x) => x.cat_no === 'M-1')!.orderers).toBe('김연구, 이팀장');
+    env.as('u_officer')('past.import', { items });
+    const m = env.as('u_member');
+    m('cart.add', { ...ITEM, product_name: 'App item', cat_no: 'APP-1' });
+    m('order.submit', {});
+    const cat = unpack<any>(m('pastCatalog').items);
+    const mine = cat.filter((x) => x.mine_at).map((x) => x.product_name).sort();
+    expect(mine).toEqual(['App item', 'Mine old']);
   });
 });

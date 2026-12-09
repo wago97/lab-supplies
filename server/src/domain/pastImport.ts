@@ -30,7 +30,7 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
       const name = f('productname', '품목명', '품목', '제품명');
       const cat = f('cat#', 'catno', 'cat.no', 'catalog#', '카탈로그번호');
       if (name >= 0 && cat >= 0) {
-        col = { name, cat, brand: f('brand', '브랜드', '제조사'), size: f('size', '용량', '규격'), group: f('productgroup', '분류'), exp: f('실험분류', 'experimentaltype'), date: f('orderdate', '주문일'), req: f('requesteddate', '요청일', '신청일'), temp: f('보관온도', '온도', 'storagetemp', 'temp', 'temperature') };
+        col = { name, cat, brand: f('brand', '브랜드', '제조사'), size: f('size', '용량', '규격'), group: f('productgroup', '분류'), exp: f('실험분류', 'experimentaltype'), who: f('주문자', 'orderer', '신청자', '요청자'), date: f('orderdate', '주문일'), req: f('requesteddate', '요청일', '신청일'), temp: f('보관온도', '온도', 'storagetemp', 'temp', 'temperature') };
         at = i;
         break;
       }
@@ -39,6 +39,7 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
     out.sheet = sh.name;
     out.hasTemp = col.temp >= 0;
     const best = new Map<string, PastItem & { _row: number }>();
+    const names = new Map<string, Set<string>>();
     for (let i = at + 1; i < sh.rows.length; i++) {
       const r = sh.rows[i] || [];
       const get = (k: string) => (col[k] >= 0 ? r[col[k]] : '');
@@ -56,6 +57,8 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
       const date = normDate(get('date')) || normDate(get('req'));
       const norm = catNorm(cat);
       const key = norm || `name:${name.toLowerCase()}`;
+      const who = s(get('who'));
+      if (who) { if (!names.has(key)) names.set(key, new Set()); names.get(key)!.add(who); }
       const prev = best.get(key);
       // 같은 품목이면 가장 최근 주문 (날짜가 같으면 아래쪽 줄)
       if (!prev || date > prev.ordered_at || (date === prev.ordered_at && i > prev._row)) {
@@ -63,7 +66,7 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
       }
     }
     let n = 0;
-    out.items = Array.from(best.values()).map(({ _row, ...x }) => ({ ...x, id: `past_${++n}` }));
+    out.items = Array.from(best.entries()).map(([k, { _row, ...x }]) => ({ ...x, orderers: Array.from(names.get(k) || []).join(', '), id: `past_${++n}` }));
     break;
   }
   return out;

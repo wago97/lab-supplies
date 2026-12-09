@@ -35,7 +35,7 @@ function searchPast(list: Past[], term: string): Past[] {
   return out.sort((a, b) => a[0] - b[0]).slice(0, 15).map((x) => x[1]);
 }
 
-type Past = { src?: 'order' | 'past'; product_name: string; cat_no: string; brand: string; size: string; product_group: string; storage_temp: Temp; exp_type: string; last_price: number | null; last_at: string };
+type Past = { mine_at?: string; src?: 'order' | 'past'; product_name: string; cat_no: string; brand: string; size: string; product_group: string; storage_temp: Temp; exp_type: string; last_price: number | null; last_at: string };
 
 export function OrderRequest() {
   const { me, name, siteName, teamName } = useSession();
@@ -134,6 +134,16 @@ export function OrderRequest() {
     setPastPick(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+  /** 이전 주문에서 고른 품목으로 칸 채우기 (비어 있는 값은 그대로 둠) */
+  const pickPast = (g: Past) => {
+    setF((x) => ({ ...x, product_name: g.product_name, cat_no: g.cat_no, brand: g.brand || x.brand, size: g.size || x.size, product_group: g.product_group || x.product_group, exp_type: g.exp_type || x.exp_type, storage_temp: g.storage_temp || x.storage_temp }));
+    setPastPick(g.src === 'past' ? null : g);
+    setAcOpen(false);
+    setMineOpen(false);
+  };
+  const [mineOpen, setMineOpen] = useState(false);
+  const [mineTerm, setMineTerm] = useState('');
+  const mineList = useMemo(() => (catalog.data || []).filter((g) => g.mine_at).sort((a, b) => (b.mine_at || '').localeCompare(a.mine_at || '')), [catalog.data]);
   const reset = () => { setF(EMPTY); setEditId(null); setFixId(null); setAck(false); setPastPick(null); setErr(''); };
 
   const shipSite = siteId;
@@ -303,7 +313,13 @@ export function OrderRequest() {
           </section>
 
           <section className="card pad col" style={{ gap: 16 }}>
-            <div className="row"><span className="step">3</span><h2>품목 정보</h2></div>
+            <div className="row between">
+              <div className="row"><span className="step">3</span><h2>품목 정보</h2></div>
+              <button className="btn outline sm" onClick={() => { setMineTerm(''); setMineOpen(true); }} disabled={!catalog.data}
+                title={catalog.data ? '내가 예전에 주문한 품목에서 골라 채웁니다' : '목록을 불러오는 중입니다'}>
+                <Icon name="clock" />내가 주문했던 품목{catalog.data ? ` ${mineList.length}` : ''}
+              </button>
+            </div>
             {queue.length > 0 && (
               <div className="note row between" style={{ background: '#F7F9FD', color: '#2A3A6E' }}>
                 <span><b>재고에서 고른 품목 다시 주문 중 · {queueTotal - queue.length + 1} / {queueTotal}</b> — 빈 칸(실험 분류 등)을 채우고 담기를 누르면 다음 품목이 채워집니다.</span>
@@ -328,17 +344,7 @@ export function OrderRequest() {
                   <div className="ac-list" role="listbox">
                     <div className="small muted" style={{ padding: '4px 10px' }}>이전 주문에서 찾음 · 같은 품목은 가장 최근 주문 기준 · 고르면 품목명 · Cat# · Brand · 용량 · Product group · 실험 분류 · 보관 온도가 채워집니다</div>
                     {past.map((g, i) => (
-                      <button key={i} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => {
-                        if (g.src === 'past') {
-                          // 예전 주문 목록: 품목명 · Cat# · Brand · 용량 · Product group · 실험 분류 · 보관 온도 (비어 있는 값은 그대로 둠)
-                          setF((x) => ({ ...x, product_name: g.product_name, cat_no: g.cat_no, brand: g.brand || x.brand, size: g.size || x.size, product_group: g.product_group || x.product_group, exp_type: g.exp_type || x.exp_type, storage_temp: g.storage_temp || x.storage_temp }));
-                          setPastPick(null);
-                        } else {
-                          setF((x) => ({ ...x, product_name: g.product_name, cat_no: g.cat_no, brand: g.brand, size: g.size, product_group: g.product_group || x.product_group, storage_temp: g.storage_temp || x.storage_temp, exp_type: g.exp_type || x.exp_type }));
-                          setPastPick(g);
-                        }
-                        setAcOpen(false);
-                      }}>
+                      <button key={i} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => pickPast(g)}>
                         <b>{g.product_name}</b><span className="mono small">{g.cat_no}</span><span className="small muted">{[g.brand, g.size].filter(Boolean).join(' · ')}</span>
                         <span className="small" style={{ marginLeft: 'auto' }}>{g.src === 'past' ? <span className="muted">예전 주문{g.last_at ? ` · ${g.last_at}` : ''}{g.storage_temp ? ` · ${TEMP[g.storage_temp]?.label}` : ''}</span> : g.last_price !== null ? `지난 주문 ${won(g.last_price)}` : ''}</span>
                       </button>
@@ -427,6 +433,27 @@ export function OrderRequest() {
           </section>
         </div>
       </div>
+      {mineOpen && (
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setMineOpen(false)}>
+          <div className="dialog wide" role="dialog" aria-modal="true" aria-labelledby="mine-t" style={{ maxWidth: 820 }}>
+            <h2 id="mine-t">내가 주문했던 품목</h2>
+            <p className="small muted" style={{ margin: 0 }}>앱에서 내가 요청한 주문과, 예전 주문장에서 주문자가 ‘{me.user.name}’인 품목입니다. 최근에 주문한 것부터 보입니다. 고르면 품목 칸이 채워집니다.</p>
+            <input className="input" autoFocus placeholder="품목명 · Cat# · Brand로 찾기" value={mineTerm} onChange={(e) => setMineTerm(e.target.value)} />
+            <div className="lines" style={{ maxHeight: 420, overflow: 'auto', padding: 0 }}>
+              {(mineTerm.trim().length >= 1 ? searchPast(mineList, mineTerm.trim()) : mineList).slice(0, 200).map((g, i) => (
+                <button key={i} type="button" className="row" style={{ width: '100%', textAlign: 'left', padding: '10px 12px', border: 'none', borderBottom: '1px solid #ECE8DE', background: '#fff', gap: 10, cursor: 'pointer' }} onClick={() => pickPast(g)}>
+                  <span className="mono small muted" style={{ width: 84 }}>{g.mine_at && g.mine_at !== '-' ? g.mine_at : ''}</span>
+                  <b style={{ flex: 1 }}>{g.product_name}</b>
+                  <span className="mono small">{g.cat_no}</span>
+                  <span className="small muted">{[g.brand, g.size].filter(Boolean).join(' · ')}</span>
+                </button>
+              ))}
+              {!mineList.length && <div className="empty"><b>내가 주문한 품목을 찾지 못했습니다</b>앱에서 주문하면 여기에 쌓입니다. 예전 주문장의 주문자 이름이 사용자 등록 이름과 같아야 함께 보입니다.</div>}
+            </div>
+            <div className="acts"><button className="btn ghost" onClick={() => setMineOpen(false)}>닫기</button></div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

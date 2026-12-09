@@ -489,7 +489,7 @@ ${ctx.appUrl}` });
     inbox: { id: "s", user_id: "s", kind: "s", title: "s", body: "s", item_id: "s", created_at: "s", read: "b" },
     email_log: { id: "s", count: "n" },
     // 예전 주문 목록에서 가져온 품목 (주문 요청 품목명 자동완성용 · 품목마다 가장 최근 주문 한 줄)
-    past_items: { id: "s", product_name: "s", cat_no: "s", cat_no_norm: "s", storage_temp: "s", ordered_at: "s", source: "s", brand: "s", size: "s", product_group: "s", exp_type: "s" },
+    past_items: { id: "s", product_name: "s", cat_no: "s", cat_no_norm: "s", storage_temp: "s", ordered_at: "s", source: "s", brand: "s", size: "s", product_group: "s", exp_type: "s", orderers: "s" },
     approval_delegates: { id: "s", approver_id: "s", delegate_id: "s", starts_on: "s", ends_on: "s", note: "s", created_by: "s", created_at: "s", revoked_at: "s" },
     quick_reasons: { id: "s", scope: "s", label: "s", sort_order: "n", active: "b" },
     stock_audits: { id: "s", site_id: "s", user_id: "s", at: "s", checked_count: "n", changed_count: "n" },
@@ -960,7 +960,25 @@ ${ctx.appUrl}` });
   }
   function pastCatalog(ctx) {
     const last = buildLastPriceMap(ctx.db.all("order_items"));
-    return { items: pack(pastHits(ctx, "").sort((a, b) => b.at.localeCompare(a.at)).map((h) => pastRow(ctx, h, last))) };
+    const mine = /* @__PURE__ */ new Map();
+    const me = ctx.user.name.trim();
+    const mark = (k, at) => {
+      var _a;
+      if (at >= ((_a = mine.get(k)) != null ? _a : "")) mine.set(k, at);
+    };
+    for (const it of ctx.db.all("order_items")) {
+      if (it.requester_id !== ctx.user.id || it.status === "cart" || it.status === "canceled") continue;
+      mark(pastKey(it.cat_no_norm, it.product_name), (it.requested_at || it.created_at || "").slice(0, 10));
+    }
+    for (const x of ctx.db.all("past_items")) {
+      if (me && (x.orderers || "").split(",").some((v) => v.trim() === me)) mark(pastKey(x.cat_no_norm, x.product_name), x.ordered_at || "");
+    }
+    const rows = pastHits(ctx, "").sort((a, b) => b.at.localeCompare(a.at)).map((h) => {
+      var _a, _b, _c, _d;
+      const k = pastKey(((_a = h.order) == null ? void 0 : _a.cat_no_norm) || ((_b = h.past) == null ? void 0 : _b.cat_no_norm) || "", ((_c = h.order) == null ? void 0 : _c.product_name) || ((_d = h.past) == null ? void 0 : _d.product_name) || "");
+      return { ...pastRow(ctx, h, last), mine_at: mine.has(k) ? mine.get(k) || "-" : "" };
+    });
+    return { items: pack(rows) };
   }
   function pastImport(ctx, p) {
     requireAdmin(ctx);
@@ -981,7 +999,8 @@ ${ctx.appUrl}` });
         exp_type: t(x.exp_type),
         storage_temp: ["RT", "4C", "-20C", "-80C", "-196C"].includes(x.storage_temp) ? x.storage_temp : "",
         ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || "")) ? String(x.ordered_at) : "",
-        source: String(x.source || "").slice(0, 100)
+        source: String(x.source || "").slice(0, 100),
+        orderers: String(x.orderers || "").slice(0, 1e3)
       };
     };
     const key = (x) => x.cat_no_norm || `name:${x.product_name.toLowerCase()}`;
@@ -1004,6 +1023,7 @@ ${ctx.appUrl}` });
       const [newer, older] = x.ordered_at >= cur.ordered_at ? [x, cur] : [cur, x];
       const next = { ...newer };
       for (const f of FIELDS) if (!next[f]) next[f] = older[f];
+      next.orderers = Array.from(new Set([...cur.orderers.split(","), ...x.orderers.split(",")].map((v) => v.trim()).filter(Boolean))).join(", ");
       if (JSON.stringify(next) !== JSON.stringify(cur)) updated++;
       merged.set(k, next);
     }
