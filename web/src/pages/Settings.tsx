@@ -5,6 +5,7 @@ import { useAct, useSession } from '../lib/session';
 import { useConfirm } from '../components/Confirm';
 import { Tag } from '../components/Chips';
 import { mmdd, TEMP, TEMP_OPTIONS } from '../lib/format';
+import { fileToTsv } from '../lib/xlsx';
 import { DelegatesAdmin, MinQty, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
 import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName, Round, Temp } from '../../../server/src/types';
 
@@ -289,6 +290,16 @@ function UsersSection() {
   const q = useQuery({ queryKey: ['adminUsers'], queryFn: () => api<{ users: User[] }>('adminUsers') });
   const [f, setF] = useState({ email: '', name: '', team_id: '', work_site_id: '', enrollment: 'enrolled' });
   const [bulk, setBulk] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [fileMsg, setFileMsg] = useState('');
+  const loadFile = async (f: File) => {
+    if (!/\.(xlsx|xls|csv)$/i.test(f.name)) { setFileMsg('읽지 못했습니다: 엑셀(.xlsx · .xls) 또는 CSV 파일만 올릴 수 있습니다.'); return; }
+    try {
+      const t = await fileToTsv(f, ['등록용']);
+      setBulk(t);
+      setFileMsg(`${f.name}을(를) 읽었습니다. 아래 미리보기를 확인하고 등록을 누르세요.`);
+    } catch { setFileMsg('읽지 못했습니다: 파일이 열려 있거나 손상되었을 수 있습니다.'); }
+  };
   const users = (q.data?.users || []).slice().sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
   const notYet = users.filter((u) => u.active && !u.last_login_at).length;
   const parseBulk = (t: string) => t.split(/\r?\n/).map((l) => l.split('\t').map((c) => c.trim())).filter((c) => c[0] && c[1] && c[1].includes('@')).map((c) => ({
@@ -312,7 +323,7 @@ function UsersSection() {
         <label className="field"><span className="lbl">팀</span><select className="select" value={f.team_id} onChange={(e) => setF({ ...f, team_id: e.target.value })}><option value="">팀 선택</option>{me.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
         <label className="field"><span className="lbl">근무 사이트</span><select className="select" value={f.work_site_id} onChange={(e) => setF({ ...f, work_site_id: e.target.value })}><option value="">사이트 선택</option>{me.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
         <label className="field"><span className="lbl">구분</span><select className="select" value={f.enrollment} onChange={(e) => setF({ ...f, enrollment: e.target.value })}><option value="enrolled">재학</option><option value="graduated">졸업</option></select></label>
-        <div className="row"><button className="btn primary" disabled={!f.email.includes('@') || !f.name.trim()} onClick={register}>등록</button><button className="btn outline" onClick={() => setBulk('')}>엑셀로 한꺼번에 등록</button></div>
+        <div className="row"><button className="btn primary" disabled={!f.email.includes('@') || !f.name.trim()} onClick={register}>등록</button><button className="btn outline" onClick={() => { setBulk(''); setFileMsg(''); }}>엑셀로 한꺼번에 등록</button></div>
       </div>
       <div className="tbl-wrap" style={{ margin: '0 -24px' }}>
         <table className="tbl" style={{ minWidth: 1000 }}>
@@ -334,14 +345,24 @@ function UsersSection() {
         </table>
       </div>
       {bulk !== null && (
-        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setBulk(null)}>
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setBulk(null)}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }} onDragLeave={(e) => { if (e.target === e.currentTarget) setDragOver(false); }}
+          onDrop={(e) => { e.preventDefault(); setDragOver(false); const f = e.dataTransfer.files?.[0]; if (f) loadFile(f); }}>
           <div className="dialog wide" role="dialog" aria-modal="true" aria-labelledby="bulk-t">
             <h2 id="bulk-t">엑셀로 한꺼번에 등록</h2>
-            <p className="small muted" style={{ margin: 0 }}>엑셀에서 줄을 복사해 붙여넣으세요. 열 순서: <b>이름 · 이메일 · 팀 이름 · 근무 사이트 이름 · 구분(재학/졸업)</b>. 이미 있는 이메일은 정보만 바뀝니다.</p>
-            <textarea className="textarea" style={{ minHeight: 160 }} autoFocus value={bulk} onChange={(e) => setBulk(e.target.value)} placeholder={'홍길동\tgildong@gmail.com\tCGT\t에이비온\t재학'} />
+            <p className="small muted" style={{ margin: 0 }}>엑셀 파일을 이 창에 끌어다 놓거나 <b>‘엑셀 파일 고르기’</b>로 올리세요. 엑셀에서 줄을 복사해 아래 칸에 붙여넣어도 됩니다. 열 순서: <b>이름 · 이메일 · 팀 이름 · 근무 사이트 이름 · 구분(재학/졸업)</b>. 머리글 줄은 자동으로 빠지고, 이미 있는 이메일은 정보만 바뀝니다.</p>
+            <div className="row" style={{ gap: 8 }}>
+              <label className="btn outline sm" style={{ cursor: 'pointer' }}>
+                엑셀 파일 고르기
+                <input type="file" accept=".xlsx,.xls,.csv" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) loadFile(f); }} />
+              </label>
+              {fileMsg && <span className="small" style={{ color: fileMsg.startsWith('읽지') ? '#B42318' : '#2A3A6E' }}>{fileMsg}</span>}
+            </div>
+            <textarea className="textarea" style={{ minHeight: 160, borderStyle: dragOver ? 'dashed' : undefined, borderColor: dragOver ? '#001871' : undefined, background: dragOver ? '#F2F5FB' : undefined }} autoFocus value={bulk} onChange={(e) => setBulk(e.target.value)}
+              placeholder={'여기에 엑셀 파일을 끌어다 놓거나, 엑셀에서 복사한 줄을 붙여넣으세요.\n예) 홍길동\tgildong@gmail.com\tCGT\t에이비온\t재학'} />
             {rows.length > 0 && <div className="lines" style={{ maxHeight: 200, overflow: 'auto' }}>{rows.map((r, i) => <div key={i}>{r.name} · {r.email} · {teamName(r.team_id) || '팀 없음'} · {siteName(r.work_site_id) || '사이트 없음'}</div>)}</div>}
             <div className="acts">
-              <button className="btn ghost" onClick={() => setBulk(null)}>취소</button>
+              <button className="btn ghost" onClick={() => { setBulk(null); setFileMsg(''); }}>취소</button>
               <button className="btn primary" disabled={!rows.length} onClick={() => act('user.bulk', { rows }, `${rows.length}명 등록했습니다`).then(() => setBulk(null))}>{rows.length}명 등록</button>
             </div>
           </div>

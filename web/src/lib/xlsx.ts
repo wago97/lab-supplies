@@ -18,3 +18,12 @@ export async function exportList(kind: string, filename: string, sheets: { name:
   return rows;
 }
 export const ymd = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '');
+
+/** 엑셀 · CSV 파일의 첫 시트(또는 지정한 이름의 시트)를 탭으로 구분한 글로 바꾼다 */
+export async function fileToTsv(file: File, prefer: string[] = []): Promise<string> {
+  const XLSX = await import('xlsx');
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  const name = prefer.find((n) => wb.SheetNames.includes(n)) || wb.SheetNames[0];
+  const rows = XLSX.utils.sheet_to_json<(string | number | null)[]>(wb.Sheets[name], { header: 1, defval: '', raw: false });
+  return rows.map((r) => r.map((c) => String(c ?? '').replace(/[\t\r\n]+/g, ' ').trim()).join('\t')).filter((l) => l.replace(/\t/g, '').trim()).join('\n');
+}
