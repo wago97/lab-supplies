@@ -9,12 +9,17 @@ import { fileToTsv } from '../lib/xlsx';
 import { DelegatesAdmin, MinQty, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
 import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName, Round, Temp } from '../../../server/src/types';
 
-function UserSelect({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
+function UserSelect({ value, onChange, label, teamId }: { value: string; onChange: (v: string) => void; label: string; teamId?: string }) {
   const { me } = useSession();
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  const all = me.directory.slice().sort(byName);
+  // 팀이 주어지면 사용자 등록에서 그 팀으로 등록된 사람만 보여 준다 (이미 지정된 사람은 다른 팀이어도 남겨 둠)
+  const list = teamId === undefined ? all : all.filter((u) => u.team_id === teamId || u.id === value);
+  const empty = teamId !== undefined && !all.some((u) => u.team_id === teamId);
   return (
     <select className="select sm" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={{ minWidth: 140 }}>
-      <option value="">지정 필요</option>
-      {me.directory.slice().sort((a, b) => a.name.localeCompare(b.name)).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+      <option value="">{empty ? '팀원 없음 · 사용자 등록에서 팀 지정' : '지정 필요'}</option>
+      {list.map((u) => <option key={u.id} value={u.id}>{u.name}{teamId !== undefined && u.team_id !== teamId ? ' (다른 팀)' : ''}</option>)}
     </select>
   );
 }
@@ -71,7 +76,7 @@ function Teams() {
   };
   const [adding, setAdding] = useState('');
   return (
-    <Section title="팀 관리" tag="개인물품" desc="팀을 추가하면 주문 요청 화면과 승인함에 바로 생깁니다. 팀을 없애면 비활성화됩니다." action={
+    <Section title="팀 관리" tag="개인물품" desc="팀을 추가하면 주문 요청 화면과 승인함에 바로 생깁니다. 팀장은 사용자 등록에서 그 팀으로 등록된 사람 중에서 고릅니다. 팀을 없애면 비활성화됩니다." action={
       <div className="row"><input className="input sm" placeholder="새 팀 이름" aria-label="새 팀 이름" value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && adding.trim()) { e.preventDefault(); save(null, { name: adding.trim() }); } }} /><button className={`btn sm ${adding.trim() ? 'primary' : 'outline'}`} disabled={!adding.trim()} title={adding.trim() ? '' : '왼쪽 칸에 팀 이름을 먼저 적으세요'} onClick={() => save(null, { name: adding.trim() })}>+ 팀 추가</button></div>}>
       {me.teams.map((t) => {
         const d = { ...t, ...draft[t.id] };
@@ -80,7 +85,7 @@ function Teams() {
           <div key={t.id} className="row" style={{ borderBottom: '1px solid #ECE8DE', paddingBottom: 10, opacity: t.active ? 1 : 0.6 }}>
             <input className="input sm" style={{ maxWidth: 260 }} aria-label="팀 이름" value={d.name} onChange={(e) => setDraft({ ...draft, [t.id]: { ...draft[t.id], name: e.target.value } })} />
             <span className="small muted">팀장</span>
-            <UserSelect label={`${t.name} 팀장`} value={d.lead_user_id} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead_user_id: v } })} />
+            <UserSelect label={`${t.name} 팀장`} teamId={t.id} value={d.lead_user_id} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead_user_id: v } })} />
             {!t.lead_user_id && <Tag bg="#FFF1D6" fg="#7A4D00">지정 필요</Tag>}
             <div className="grow" />
             {dirty && <button className="btn primary sm" onClick={() => save(t, { name: d.name, lead_user_id: d.lead_user_id })}>저장</button>}
