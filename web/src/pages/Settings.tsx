@@ -323,9 +323,18 @@ function UsersSection() {
   };
   const users = (q.data?.users || []).slice().sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
   const notYet = users.filter((u) => u.active && !u.last_login_at).length;
-  const parseBulk = (t: string) => t.split(/\r?\n/).map((l) => l.split('\t').map((c) => c.trim())).filter((c) => c[0] && c[1] && c[1].includes('@')).map((c) => ({
-    name: c[0], email: c[1], team_id: me.teams.find((t) => t.name === c[2])?.id || '', work_site_id: me.sites.find((s) => s.name === c[3])?.id || '', enrollment: c[4] === '졸업' ? 'graduated' : 'enrolled',
-  }));
+  // 이름은 띄어쓰기 · 대소문자 · &/+ 차이를 무시하고 맞춘다. 옛 이름(시클리드)도 받아 준다
+  const norm = (v: string) => v.toLowerCase().replace(/['’]s\b/g, '').replace(/&/g, '+').replace(/[\s'’`.·-]/g, '').replace(/s$/, '');
+  const SITE_ALIAS: Record<string, string> = { [norm('시클리드')]: 'site_cichlid', [norm('구로')]: 'site_cichlid' };
+  const findTeam = (v: string) => (v ? me.teams.find((t) => norm(t.name) === norm(v))?.id || '' : '');
+  const findSite = (v: string) => (v ? me.sites.find((x) => norm(x.name) === norm(v))?.id || (me.sites.some((x) => x.id === SITE_ALIAS[norm(v)]) ? SITE_ALIAS[norm(v)] : '') : '');
+  const parseBulk = (t: string) => t.split(/\r?\n/).map((l) => l.split('\t').map((c) => c.trim())).filter((c) => c[0] && c[1] && c[1].includes('@')).map((c) => {
+    const team_id = findTeam(c[2] || ''), work_site_id = findSite(c[3] || '');
+    return {
+      name: c[0], email: c[1], team_id, work_site_id, enrollment: c[4] === '졸업' ? 'graduated' : 'enrolled',
+      badTeam: c[2] && !team_id ? c[2] : '', badSite: c[3] && !work_site_id ? c[3] : '',
+    };
+  });
   const rows = parseBulk(bulk || '');
   const register = () =>
     confirm({
@@ -381,10 +390,18 @@ function UsersSection() {
             </div>
             <textarea className="textarea" style={{ minHeight: 160, borderStyle: dragOver ? 'dashed' : undefined, borderColor: dragOver ? '#001871' : undefined, background: dragOver ? '#F2F5FB' : undefined }} autoFocus value={bulk} onChange={(e) => setBulk(e.target.value)}
               placeholder={'여기에 엑셀 파일을 끌어다 놓거나, 엑셀에서 복사한 줄을 붙여넣으세요.\n예) 홍길동\tgildong@gmail.com\tCGT\t에이비온\t재학'} />
-            {rows.length > 0 && <div className="lines" style={{ maxHeight: 200, overflow: 'auto' }}>{rows.map((r, i) => <div key={i}>{r.name} · {r.email} · {teamName(r.team_id) || '팀 없음'} · {siteName(r.work_site_id) || '사이트 없음'}</div>)}</div>}
+            {rows.some((r) => r.badTeam || r.badSite) && (
+              <div className="note" style={{ background: '#FDECEA', color: '#8A1C12' }}>
+                <b>이름이 맞지 않는 칸이 {rows.filter((r) => r.badTeam || r.badSite).length}명 있습니다.</b> 아래 빨간 글씨는 설정의 팀 · 사이트 이름에 없는 값이라 비어 있는 채로 등록됩니다.
+                {' '}지금 있는 이름: 팀 {me.teams.filter((t) => t.active).map((t) => t.name).join(', ')} / 사이트 {me.sites.map((x) => x.name).join(', ')}
+              </div>
+            )}
+            {rows.length > 0 && <div className="lines" style={{ maxHeight: 200, overflow: 'auto' }}>{rows.map((r, i) => (
+              <div key={i}>{r.name} · {r.email} · {r.badTeam ? <b style={{ color: '#B42318' }}>팀 ‘{r.badTeam}’ 없음</b> : teamName(r.team_id) || '팀 없음'} · {r.badSite ? <b style={{ color: '#B42318' }}>사이트 ‘{r.badSite}’ 없음</b> : siteName(r.work_site_id) || '사이트 없음'}</div>
+            ))}</div>}
             <div className="acts">
               <button className="btn ghost" onClick={() => { setBulk(null); setFileMsg(''); }}>취소</button>
-              <button className="btn primary" disabled={!rows.length} onClick={() => act('user.bulk', { rows }, `${rows.length}명 등록했습니다`).then(() => setBulk(null))}>{rows.length}명 등록</button>
+              <button className="btn primary" disabled={!rows.length} onClick={() => act('user.bulk', { rows: rows.map(({ badTeam, badSite, ...r }) => r) }, `${rows.length}명 등록했습니다`).then(() => setBulk(null))}>{rows.length}명 등록</button>
             </div>
           </div>
         </div>
