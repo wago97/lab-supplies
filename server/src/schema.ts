@@ -30,7 +30,7 @@ export const SCHEMA = {
   inventory_items: {
     id: 's', site_id: 's', category: 's', product_name: 's', brand: 's', cat_no: 's', cat_no_norm: 's', size: 's',
     storage_temp: 's', quantity: 'n', storage_place_id: 's', location2: 's', location3: 's', exp_category: 's',
-    last_received_at: 's', source_item_id: 's', zero_since: 's', min_qty: 'n',
+    last_received_at: 's', source_item_id: 's', zero_since: 's', min_qty: 'n', low_at: 's', low_by: 's',
   },
   inventory_usages: { id: 's', inventory_item_id: 's', user_id: 's', quantity: 'n', used_at: 's', undone_at: 's' },
   comments: { id: 's', item_id: 's', user_id: 's', body: 's', created_at: 's' },

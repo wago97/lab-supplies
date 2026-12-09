@@ -32,7 +32,8 @@ export function addReceivedToStock(ctx: Ctx, it: OrderItem, delta: number): Inve
     });
   }
   inv = setStockQty(ctx, inv, inv.quantity + delta);
-  if (delta > 0) inv = ctx.db.update('inventory_items', inv.id, { last_received_at: kstIso(ctx.now) });
+  // 입고되면 '거의 떨어짐' 신고는 끝난 것으로 본다
+  if (delta > 0) inv = ctx.db.update('inventory_items', inv.id, { last_received_at: kstIso(ctx.now), low_at: '', low_by: '' });
   return inv;
 }
 

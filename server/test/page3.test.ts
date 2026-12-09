@@ -215,3 +215,31 @@ describe('담기 필수 칸', () => {
     expect(() => m('cart.update', { id: a.id, patch: { cat_no: '' } })).toThrow(/Cat#/);
   });
 });
+
+describe('재고: 거의 떨어짐 · − / + · 주문장으로 채우기', () => {
+  it('거의 떨어짐은 누구나, 입고되면 지워지고, +는 관리 역할만', () => {
+    const env = makeEnv();
+    const m = env.as('u_member');
+    const off = env.as('u_officer');
+    off('inventory.import', { items: [{ site_id: 'site_20', product_name: 'DMEM', cat_no: '11965-092', quantity: 2, received_at: '2026-05-01' }, { site_id: 'site_20', product_name: 'DMEM dup', cat_no: '11965092', quantity: 5 }] });
+    const inv = env.db.all('inventory_items').filter((x) => x.site_id === 'site_20' && x.cat_no_norm === '11965092');
+    expect(inv.length).toBe(1);
+    expect(inv[0].quantity).toBe(2);
+    m('inventory.low', { id: inv[0].id });
+    expect(env.db.get('inventory_items', inv[0].id)!.low_by).toBe('u_member');
+    expect(() => m('inventory.plus', { id: inv[0].id })).toThrow(/되돌리세요/);
+    off('inventory.plus', { id: inv[0].id });
+    m('inventory.use', { id: inv[0].id, qty: 3 });
+    expect(env.db.get('inventory_items', inv[0].id)!.quantity).toBe(0);
+    // 같은 Cat#로 주문 → 입고되면 신고가 지워진다
+    const a = m('cart.add', ITEM).items[0];
+    m('order.submit', {});
+    env.as('u_lead')('approval.approve', { lines: [{ id: a.id }] });
+    off('final.setColumn', { roundId: 'r1', column_no: 1, vendor_name: 'A' });
+    off('final.setQuote', { itemId: a.id, column_no: 1, unit_price: 100 });
+    off('final.order', { ids: [a.id], ordered_at: '2026-10-21' });
+    env.as('u_mgr')('receive.full', { ids: [a.id] });
+    const after = env.db.get('inventory_items', inv[0].id)!;
+    expect([after.quantity, after.low_at]).toEqual([2, '']);
+  });
+});

@@ -58,22 +58,38 @@ export function OrderRequest() {
   }, [f.product_name, pastPick]);
 
   // 재고의 '주문 신청'으로 들어온 경우: 구분 공용 · 그 사이트 · 재고 값으로 채운다
+  // 여러 개(from=a,b,c)면 차례로: 하나 담으면 다음 품목이 채워진다
   const fromId = params.get('from');
-  const invQ = useQuery({ queryKey: ['inventory'], queryFn: () => api<{ items: InventoryItem[] }>('inventory'), enabled: !!fromId });
+  const [queue, setQueue] = useState<{ id: string; qty: string }[]>([]);
+  const [queueTotal, setQueueTotal] = useState(0);
+  const invQ = useQuery({ queryKey: ['inventory'], queryFn: () => api<{ items: InventoryItem[] }>('inventory'), enabled: !!fromId || queue.length > 0 });
+  const fillFromInv = (id: string, qty: string) => {
+    const inv = invQ.data?.items.find((r) => r.id === id);
+    if (!inv) return;
+    setKind('common'); setSiteId(inv.site_id);
+    setF({ ...EMPTY, product_name: inv.product_name, cat_no: inv.cat_no, brand: inv.brand, size: inv.size, quantity: qty || '1',
+      product_group: inv.category, exp_type: inv.exp_category, storage_temp: inv.storage_temp });
+    setEditId(null); setFixId(null);
+    setAck(true);
+    api<{ results: Past[] }>('pastLookup', { q: inv.cat_no || inv.product_name }).then((r) => setPastPick(r.results.find((x) => x.cat_no === inv.cat_no) || null)).catch(() => {});
+  };
   useEffect(() => {
     if (!fromId || !invQ.data) return;
-    const inv = invQ.data.items.find((r) => r.id === fromId);
-    if (inv) {
-      setKind('common'); setSiteId(inv.site_id);
-      setF({ ...EMPTY, product_name: inv.product_name, cat_no: inv.cat_no, brand: inv.brand, size: inv.size, quantity: params.get('qty') || '1',
-        product_group: inv.category, exp_type: inv.exp_category, storage_temp: inv.storage_temp });
-      setEditId(null); setFixId(null);
-      setAck(true);
-      api<{ results: Past[] }>('pastLookup', { q: inv.cat_no || inv.product_name }).then((r) => setPastPick(r.results.find((x) => x.cat_no === inv.cat_no) || null)).catch(() => {});
-    }
+    const ids = fromId.split(',').filter(Boolean);
+    const qtys = (params.get('qty') || '').split(',');
+    const q = ids.map((id, i) => ({ id, qty: qtys[i] || '1' }));
+    setQueue(q.length > 1 ? q : []);
+    setQueueTotal(q.length > 1 ? q.length : 0);
+    if (q[0]) fillFromInv(q[0].id, q[0].qty);
     setParams({}, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fromId, invQ.data]);
+  const nextInQueue = () => {
+    const rest = queue.slice(1);
+    setQueue(rest);
+    if (rest[0]) fillFromInv(rest[0].id, rest[0].qty);
+    else setQueueTotal(0);
+  };
 
   // 홈에서 '수정하기'로 들어온 경우
   useEffect(() => {
@@ -126,8 +142,9 @@ export function OrderRequest() {
       return;
     }
     if (editId) await act('cart.update', { id: editId, patch: payload() }, '고쳤습니다');
-    else await act('cart.add', payload(), '담았습니다');
+    else await act('cart.add', payload(), queue.length > 1 ? '담았습니다 · 다음 품목을 채웠습니다' : '담았습니다');
     reset();
+    if (queue.length) nextInQueue();
   };
 
   function approverText(k: string, s: string, t: string) {
@@ -265,6 +282,15 @@ export function OrderRequest() {
 
           <section className="card pad col" style={{ gap: 16 }}>
             <div className="row"><span className="step">3</span><h2>품목 정보</h2></div>
+            {queue.length > 0 && (
+              <div className="note row between" style={{ background: '#F7F9FD', color: '#2A3A6E' }}>
+                <span><b>재고에서 고른 품목 다시 주문 중 · {queueTotal - queue.length + 1} / {queueTotal}</b> — 빈 칸(실험 분류 등)을 채우고 담기를 누르면 다음 품목이 채워집니다.</span>
+                <span className="row" style={{ gap: 6 }}>
+                  <button className="btn ghost sm" onClick={() => { reset(); nextInQueue(); }}>이 품목 건너뛰기</button>
+                  <button className="btn ghost sm" onClick={() => { setQueue([]); setQueueTotal(0); }}>그만하기</button>
+                </span>
+              </div>
+            )}
             {(editId || fixId) && (
               <div className="warn row between">
                 <span>{fixId ? '수정 요청 받은 품목을 고치는 중입니다' : '담은 품목을 고치는 중입니다'} · {f.product_name}</span>

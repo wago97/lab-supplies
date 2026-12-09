@@ -116,3 +116,49 @@ export function stockAudit(ctx: Ctx, p: any) {
   });
   return { audit: row };
 }
+
+/** '거의 떨어짐' 신고 / 취소 — 누구나 */
+export function flagLow(ctx: Ctx, p: any) {
+  const inv = ctx.db.get('inventory_items', String(p.id)) || fail('not_found', '재고 항목을 찾을 수 없습니다.');
+  const on = p.on !== false;
+  audit(ctx, 'inventory', inv.id, on ? 'low' : 'low_clear', inv.low_at || '', on ? kstIso(ctx.now) : '');
+  return { inventory: ctx.db.update('inventory_items', inv.id, on ? { low_at: kstIso(ctx.now), low_by: ctx.user.id } : { low_at: '', low_by: '' }) };
+}
+
+/** 재고 1개 더하기 — 관리 역할 (잘못 뺀 것 바로잡기 · 따로 들어온 물품) */
+export function plusOne(ctx: Ctx, p: any) {
+  const inv = ctx.db.get('inventory_items', String(p.id)) || fail('not_found', '재고 항목을 찾을 수 없습니다.');
+  if (!canManage(ctx, inv.site_id)) fail('forbidden', '수량을 늘리는 것은 공용물품 관리자 · 동장 · 행정담당자가 합니다. 잘못 뺐으면 아래 ‘내가 소모 처리한 내역’에서 되돌리세요.');
+  audit(ctx, 'inventory', inv.id, 'adjust', String(inv.quantity), String(inv.quantity + 1), '+1');
+  return { inventory: setStockQty(ctx, inv, inv.quantity + 1) };
+}
+
+/** 예전 주문장에서 수령한 품목으로 사이트 재고 채우기 (행정담당자 · 사이트 관리자). 이미 있는 품목(같은 사이트 + Cat# 또는 품목명)은 건너뜀 */
+export function importStock(ctx: Ctx, p: any) {
+  if (!isAdminish(ctx.scope)) fail('forbidden', '재고 가져오기는 행정담당자 · 사이트 관리자만 합니다.');
+  const items: any[] = Array.isArray(p.items) ? p.items : [];
+  if (!items.length) fail('bad_input', '가져올 품목이 없습니다.');
+  const sites = new Set(ctx.db.all('sites').map((s) => s.id));
+  const have = new Set(ctx.db.all('inventory_items').map((r) => `${r.site_id}|${r.cat_no_norm || 'n:' + r.product_name.toLowerCase()}`));
+  let added = 0, skipped = 0;
+  for (const x of items) {
+    const site = String(x.site_id || '');
+    const name = String(x.product_name || '').trim().slice(0, 300);
+    if (!sites.has(site) || !name) { skipped++; continue; }
+    const cat = String(x.cat_no || '').trim().slice(0, 100);
+    const key = `${site}|${catNorm(cat) || 'n:' + name.toLowerCase()}`;
+    if (have.has(key)) { skipped++; continue; }
+    have.add(key);
+    const q = Math.max(0, Math.round(Number(x.quantity) || 0));
+    ctx.db.insert('inventory_items', {
+      id: newId('inv'), site_id: site, category: String(x.category || '').slice(0, 100), product_name: name, brand: String(x.brand || '').slice(0, 100),
+      cat_no: cat, cat_no_norm: catNorm(cat), size: String(x.size || '').slice(0, 100), storage_temp: TEMPS.includes(x.storage_temp) ? x.storage_temp : '',
+      quantity: q, storage_place_id: '', location2: '', location3: '', exp_category: String(x.exp_category || '').slice(0, 100),
+      last_received_at: /^\d{4}-\d{2}-\d{2}/.test(String(x.received_at || '')) ? `${x.received_at}T09:00:00+09:00` : '', source_item_id: 'import',
+      zero_since: q > 0 ? '' : String(x.received_at || ''), min_qty: null,
+    });
+    added++;
+  }
+  audit(ctx, 'inventory', 'import', 'import', '', `${added} added · ${skipped} skipped`);
+  return { added, skipped };
+}

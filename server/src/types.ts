@@ -57,6 +57,8 @@ export interface InventoryItem {
   id: string; site_id: string; category: string; product_name: string; brand: string; cat_no: string; cat_no_norm: string;
   size: string; storage_temp: Temp; quantity: number; storage_place_id: string; location2: string; location3: string;
   exp_category: string; last_received_at: string; source_item_id: string; zero_since: string; min_qty: number | null;
+  /** '거의 떨어짐' 신고 시각 · 신고자 (입고되면 지워짐) */
+  low_at?: string; low_by?: string;
 }
 export interface InventoryUsage { id: string; inventory_item_id: string; user_id: string; quantity: number; used_at: string; undone_at: string }
 export interface Comment { id: string; item_id: string; user_id: string; body: string; created_at: string }
