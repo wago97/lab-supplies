@@ -8,6 +8,7 @@ export interface RowTypes {
   inventory_items: T.InventoryItem; inventory_usages: T.InventoryUsage; comments: T.Comment; audit_logs: T.AuditLog;
   options: T.OptionRow; settings: T.SettingRow; notifications: T.NotificationRow; inbox: T.InboxRow;
   email_log: { id: string; count: number };
+  past_items: T.PastItem;
   approval_delegates: T.ApprovalDelegate; quick_reasons: T.QuickReason; stock_audits: T.StockAudit; stock_audit_lines: T.StockAuditLine;
   storage_tanks: T.StorageTank; storage_requests: T.StorageRequest; cell_lots: T.CellLot; cell_vials: T.CellVial; cell_logs: T.CellLog;
   ecoli_stocks: T.EcoliStock; ecoli_logs: T.EcoliLog;

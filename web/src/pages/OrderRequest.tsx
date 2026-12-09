@@ -17,7 +17,7 @@ type Form = {
   project_tag: string; storage_temp: Temp; note: string; requester_quote_price: string;
 };
 const EMPTY: Form = { product_name: '', cat_no: '', brand: '', size: '', quantity: '1', product_group: '', exp_type: '', project_tag: '', storage_temp: '', note: '', requester_quote_price: '' };
-type Past = { product_name: string; cat_no: string; brand: string; size: string; product_group: string; storage_temp: Temp; exp_type: string; last_price: number | null; last_at: string };
+type Past = { src?: 'order' | 'past'; product_name: string; cat_no: string; brand: string; size: string; product_group: string; storage_temp: Temp; exp_type: string; last_price: number | null; last_at: string };
 
 export function OrderRequest() {
   const { me, name, siteName, teamName } = useSession();
@@ -275,14 +275,21 @@ export function OrderRequest() {
                   onChange={(e) => { set('product_name', e.target.value); setPastPick(null); setAcOpen(true); }} onFocus={() => setAcOpen(true)} onBlur={() => setTimeout(() => setAcOpen(false), 150)} />
                 {acOpen && past.length > 0 && (
                   <div className="ac-list" role="listbox">
-                    <div className="small muted" style={{ padding: '4px 10px' }}>이전 주문에서 찾음 · 선택하면 Cat# · Brand · 용량과 지난 주문 금액이 채워집니다</div>
+                    <div className="small muted" style={{ padding: '4px 10px' }}>이전 주문에서 찾음 · 같은 품목은 가장 최근 주문 기준 · 예전 주문 목록에서 고르면 품목명 · Cat# · 보관 온도만 채워집니다</div>
                     {past.map((g, i) => (
                       <button key={i} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => {
-                        setF((x) => ({ ...x, product_name: g.product_name, cat_no: g.cat_no, brand: g.brand, size: g.size, product_group: g.product_group || x.product_group, storage_temp: g.storage_temp || x.storage_temp, exp_type: g.exp_type || x.exp_type }));
-                        setPastPick(g); setAcOpen(false);
+                        if (g.src === 'past') {
+                          // 예전 주문 목록: 품목명 · Cat# · 보관 온도만
+                          setF((x) => ({ ...x, product_name: g.product_name, cat_no: g.cat_no, storage_temp: g.storage_temp || x.storage_temp }));
+                          setPastPick(null);
+                        } else {
+                          setF((x) => ({ ...x, product_name: g.product_name, cat_no: g.cat_no, brand: g.brand, size: g.size, product_group: g.product_group || x.product_group, storage_temp: g.storage_temp || x.storage_temp, exp_type: g.exp_type || x.exp_type }));
+                          setPastPick(g);
+                        }
+                        setAcOpen(false);
                       }}>
                         <b>{g.product_name}</b><span className="mono small">{g.cat_no}</span><span className="small muted">{[g.brand, g.size].filter(Boolean).join(' · ')}</span>
-                        <span className="small" style={{ marginLeft: 'auto' }}>{g.last_price !== null ? `지난 주문 ${won(g.last_price)}` : ''}</span>
+                        <span className="small" style={{ marginLeft: 'auto' }}>{g.src === 'past' ? <span className="muted">예전 주문{g.last_at ? ` · ${g.last_at}` : ''}{g.storage_temp ? ` · ${TEMP[g.storage_temp]?.label}` : ''}</span> : g.last_price !== null ? `지난 주문 ${won(g.last_price)}` : ''}</span>
                       </button>
                     ))}
                   </div>

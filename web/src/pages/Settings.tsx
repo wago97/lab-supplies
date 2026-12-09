@@ -7,6 +7,7 @@ import { Tag } from '../components/Chips';
 import { mmdd, TEMP, TEMP_OPTIONS } from '../lib/format';
 import { fileToTsv } from '../lib/xlsx';
 import { CellImport } from '../components/CellImport';
+import { PastImport } from '../components/PastImport';
 import { EcoliImport } from '../components/EcoliImport';
 import { DelegatesAdmin, MinQty, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
 import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName, Round, Temp } from '../../../server/src/types';
@@ -70,6 +71,7 @@ export function Settings() {
       <DelegatesAdmin />
       <QuickReasonsAdmin />
       <StorageSettingsSection />
+      <PastImport />
       <CellImport />
       <EcoliImport />
       </div>

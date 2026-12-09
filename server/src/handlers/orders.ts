@@ -1,12 +1,13 @@
 // 주문 요청: 담기 · 고치기 · 빼기 · 승인 요청 · 취소 · 수정 후 재요청
 import type { Ctx } from '../ctx';
-import type { OrderItem } from '../types';
+import type { OrderItem, PastItem, Temp } from '../types';
 import { fail, kstIso, newId } from '../util';
 import { normalizeRow } from '../db';
 import { assignRound } from '../domain/rounds';
 import { assertMove } from '../domain/transitions';
 import { audit } from '../domain/audit';
-import { cleanItemInput, itemsWithRef, loadItem, loadItems, patchItem, stockMap } from './common';
+import { cleanItemInput, itemsWithRef, loadItem, loadItems, patchItem, requireAdmin, stockMap } from './common';
+import { catNorm } from '../domain/catNorm';
 import { notifyItems } from './notices';
 import { buildLastPriceMap, refPriceOf } from '../domain/refPrice';
 
@@ -115,21 +116,60 @@ export function pastLookup(ctx: Ctx, p: any) {
   const q = String(p?.q || '').trim().toLowerCase();
   if (q.length < 2) return { results: [] };
   const last = buildLastPriceMap(ctx.db.all('order_items'));
-  const seen = new Map<string, OrderItem>();
+  type Hit = { at: string; order?: OrderItem; past?: PastItem };
+  const seen = new Map<string, Hit>();
+  const offer = (key: string, hit: Hit) => {
+    const prev = seen.get(key);
+    if (!prev || hit.at > prev.at) seen.set(key, hit);
+  };
   for (const it of ctx.db.all('order_items')) {
     if (it.status === 'cart' || it.status === 'canceled') continue;
     const hay = `${it.product_name} ${it.cat_no} ${it.brand}`.toLowerCase();
     if (!hay.includes(q)) continue;
-    const key = it.cat_no_norm || `name:${it.product_name.toLowerCase()}`;
-    const prev = seen.get(key);
-    if (!prev || (it.requested_at || it.created_at) > (prev.requested_at || prev.created_at)) seen.set(key, it);
+    offer(it.cat_no_norm || `name:${it.product_name.toLowerCase()}`, { at: (it.requested_at || it.created_at || '').slice(0, 10), order: it });
+  }
+  // 예전 주문 목록에서 가져온 품목: 앱 주문보다 최근이면 그것을 쓴다
+  for (const x of ctx.db.all('past_items')) {
+    if (!`${x.product_name} ${x.cat_no}`.toLowerCase().includes(q)) continue;
+    offer(x.cat_no_norm || `name:${x.product_name.toLowerCase()}`, { at: x.ordered_at || '', past: x });
   }
   const results = Array.from(seen.values())
+    .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, 12)
-    .map((it) => ({
-      product_name: it.product_name, cat_no: it.cat_no, brand: it.brand, size: it.size, product_group: it.product_group,
-      storage_temp: it.storage_temp, exp_type: it.exp_type, last_price: it.cat_no_norm ? last.get(it.cat_no_norm)?.price ?? null : null,
-      last_at: it.cat_no_norm ? last.get(it.cat_no_norm)?.at ?? '' : '',
-    }));
+    .map(({ order: it, past: x, at }) => it
+      ? {
+        src: 'order' as const, product_name: it.product_name, cat_no: it.cat_no, brand: it.brand, size: it.size, product_group: it.product_group,
+        storage_temp: it.storage_temp, exp_type: it.exp_type, last_price: it.cat_no_norm ? last.get(it.cat_no_norm)?.price ?? null : null,
+        last_at: it.cat_no_norm ? last.get(it.cat_no_norm)?.at ?? '' : '',
+      }
+      : { src: 'past' as const, product_name: x!.product_name, cat_no: x!.cat_no, brand: '', size: '', product_group: '', storage_temp: x!.storage_temp, exp_type: '', last_price: null, last_at: at });
   return { results };
+}
+
+/** 예전 주문 목록 가져오기: 자동완성용 품목을 통째로 바꾼다 (행정담당자 · 사이트 관리자) */
+export function pastImport(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const items: PastItem[] = Array.isArray(p.items) ? p.items : [];
+  if (!items.length) fail('bad_input', '가져올 품목이 없습니다.');
+  if (items.length > 20000) fail('bad_input', '한 번에 2만 품목까지 가져올 수 있습니다.');
+  const removed = ctx.db.removeWhere('past_items', () => true);
+  let n = 0;
+  for (const x of items) {
+    const name = String(x.product_name || '').trim().slice(0, 300);
+    if (!name) continue;
+    const cat = String(x.cat_no || '').trim().slice(0, 100);
+    ctx.db.insert('past_items', {
+      id: `past_${++n}`, product_name: name, cat_no: cat, cat_no_norm: catNorm(cat),
+      storage_temp: (['RT', '4C', '-20C', '-80C', '-196C'].includes(x.storage_temp) ? x.storage_temp : '') as Temp,
+      ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || '')) ? x.ordered_at : '', source: String(x.source || '').slice(0, 100),
+    });
+  }
+  audit(ctx, 'past_items', 'import', 'import', String(removed), String(n));
+  return { items: n, replaced: removed };
+}
+
+export function pastCount(ctx: Ctx) {
+  requireAdmin(ctx);
+  const all = ctx.db.all('past_items');
+  return { count: all.length, source: all[0]?.source || '' };
 }

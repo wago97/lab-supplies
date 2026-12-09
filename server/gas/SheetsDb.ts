@@ -62,8 +62,16 @@ export class SheetsDb implements Db {
   }
 
   private sheet(t: TableName): GoogleAppsScript.Spreadsheet.Sheet {
-    const sh = this.ss.getSheetByName(t);
-    if (!sh) throw new Error(`시트 탭 '${t}'이 없습니다. Apps Script에서 setup을 실행하세요.`);
+    let sh = this.ss.getSheetByName(t);
+    if (!sh) {
+      // 새 기능으로 생긴 탭은 setup을 다시 돌리지 않아도 처음 쓸 때 만든다
+      if (!(TABLES as string[]).includes(t)) throw new Error(`시트 탭 '${t}'이 없습니다. Apps Script에서 setup을 실행하세요.`);
+      sh = this.ss.insertSheet(t);
+      const cols = columnsOf(t);
+      sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat('@');
+      sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold').setBackground('#FAF8F3');
+      sh.setFrozenRows(1);
+    }
     return sh;
   }
 

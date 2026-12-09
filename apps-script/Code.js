@@ -486,6 +486,8 @@ ${ctx.appUrl}` });
     notifications: { id: "s", sender_id: "s", subject: "s", body: "s", groups: "j", user_ids: "j", recipient_count: "n", emailed: "b", sent_at: "s" },
     inbox: { id: "s", user_id: "s", kind: "s", title: "s", body: "s", item_id: "s", created_at: "s", read: "b" },
     email_log: { id: "s", count: "n" },
+    // 예전 주문 목록에서 가져온 품목 (주문 요청 품목명 자동완성용 · 품목마다 가장 최근 주문 한 줄)
+    past_items: { id: "s", product_name: "s", cat_no: "s", cat_no_norm: "s", storage_temp: "s", ordered_at: "s", source: "s" },
     approval_delegates: { id: "s", approver_id: "s", delegate_id: "s", starts_on: "s", ends_on: "s", note: "s", created_by: "s", created_at: "s", revoked_at: "s" },
     quick_reasons: { id: "s", scope: "s", label: "s", sort_order: "n", active: "b" },
     stock_audits: { id: "s", site_id: "s", user_id: "s", at: "s", checked_count: "n", changed_count: "n" },
@@ -884,17 +886,24 @@ ${ctx.appUrl}` });
     if (q.length < 2) return { results: [] };
     const last = buildLastPriceMap(ctx.db.all("order_items"));
     const seen = /* @__PURE__ */ new Map();
+    const offer = (key, hit) => {
+      const prev = seen.get(key);
+      if (!prev || hit.at > prev.at) seen.set(key, hit);
+    };
     for (const it of ctx.db.all("order_items")) {
       if (it.status === "cart" || it.status === "canceled") continue;
       const hay = `${it.product_name} ${it.cat_no} ${it.brand}`.toLowerCase();
       if (!hay.includes(q)) continue;
-      const key = it.cat_no_norm || `name:${it.product_name.toLowerCase()}`;
-      const prev = seen.get(key);
-      if (!prev || (it.requested_at || it.created_at) > (prev.requested_at || prev.created_at)) seen.set(key, it);
+      offer(it.cat_no_norm || `name:${it.product_name.toLowerCase()}`, { at: (it.requested_at || it.created_at || "").slice(0, 10), order: it });
     }
-    const results = Array.from(seen.values()).slice(0, 12).map((it) => {
+    for (const x of ctx.db.all("past_items")) {
+      if (!`${x.product_name} ${x.cat_no}`.toLowerCase().includes(q)) continue;
+      offer(x.cat_no_norm || `name:${x.product_name.toLowerCase()}`, { at: x.ordered_at || "", past: x });
+    }
+    const results = Array.from(seen.values()).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 12).map(({ order: it, past: x, at }) => {
       var _a, _b, _c, _d;
-      return {
+      return it ? {
+        src: "order",
         product_name: it.product_name,
         cat_no: it.cat_no,
         brand: it.brand,
@@ -904,9 +913,39 @@ ${ctx.appUrl}` });
         exp_type: it.exp_type,
         last_price: it.cat_no_norm ? (_b = (_a = last.get(it.cat_no_norm)) == null ? void 0 : _a.price) != null ? _b : null : null,
         last_at: it.cat_no_norm ? (_d = (_c = last.get(it.cat_no_norm)) == null ? void 0 : _c.at) != null ? _d : "" : ""
-      };
+      } : { src: "past", product_name: x.product_name, cat_no: x.cat_no, brand: "", size: "", product_group: "", storage_temp: x.storage_temp, exp_type: "", last_price: null, last_at: at };
     });
     return { results };
+  }
+  function pastImport(ctx, p) {
+    requireAdmin(ctx);
+    const items = Array.isArray(p.items) ? p.items : [];
+    if (!items.length) fail("bad_input", "가져올 품목이 없습니다.");
+    if (items.length > 2e4) fail("bad_input", "한 번에 2만 품목까지 가져올 수 있습니다.");
+    const removed = ctx.db.removeWhere("past_items", () => true);
+    let n = 0;
+    for (const x of items) {
+      const name = String(x.product_name || "").trim().slice(0, 300);
+      if (!name) continue;
+      const cat = String(x.cat_no || "").trim().slice(0, 100);
+      ctx.db.insert("past_items", {
+        id: `past_${++n}`,
+        product_name: name,
+        cat_no: cat,
+        cat_no_norm: catNorm(cat),
+        storage_temp: ["RT", "4C", "-20C", "-80C", "-196C"].includes(x.storage_temp) ? x.storage_temp : "",
+        ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || "")) ? x.ordered_at : "",
+        source: String(x.source || "").slice(0, 100)
+      });
+    }
+    audit(ctx, "past_items", "import", "import", String(removed), String(n));
+    return { items: n, replaced: removed };
+  }
+  function pastCount(ctx) {
+    var _a;
+    requireAdmin(ctx);
+    const all = ctx.db.all("past_items");
+    return { count: all.length, source: ((_a = all[0]) == null ? void 0 : _a.source) || "" };
   }
 
   // server/src/handlers/approvals.ts
@@ -2587,6 +2626,8 @@ ${ctx.appUrl}` });
     me: R((ctx) => bootstrap(ctx)),
     myItems: R(myItems),
     pastLookup: R(pastLookup),
+    pastCount: R(pastCount),
+    "past.import": W(pastImport),
     "cart.add": W(cartAdd),
     "cart.update": W(cartUpdate),
     "cart.remove": W(cartRemove),
@@ -2798,8 +2839,15 @@ ${ctx.appUrl}` });
       }
     }
     sheet(t) {
-      const sh = this.ss.getSheetByName(t);
-      if (!sh) throw new Error(`시트 탭 '${t}'이 없습니다. Apps Script에서 setup을 실행하세요.`);
+      let sh = this.ss.getSheetByName(t);
+      if (!sh) {
+        if (!TABLES.includes(t)) throw new Error(`시트 탭 '${t}'이 없습니다. Apps Script에서 setup을 실행하세요.`);
+        sh = this.ss.insertSheet(t);
+        const cols = columnsOf(t);
+        sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat("@");
+        sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight("bold").setBackground("#FAF8F3");
+        sh.setFrozenRows(1);
+      }
       return sh;
     }
     st(t) {

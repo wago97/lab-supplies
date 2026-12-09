@@ -92,3 +92,35 @@ describe('E.coli 가져오기', () => {
     expect(env.db.all('ecoli_stocks').length).toBe(2);
   });
 });
+
+import { convertPastOrders, tempOf } from '../src/domain/pastImport';
+describe('예전 주문 목록', () => {
+  const rows = [['Order Date', 'Requested Date', 'Product name', 'Cat#', 'Size', 'Brand', '보관온도'],
+    [20240101, '', 'DMEM old name', '11965-092', '500ml', 'Gibco', '냉장'],
+    [20250301, '', 'DMEM, high glucose', '11965092', '500ml', 'Gibco', '4℃'],
+    [20230101, '', 'Trypsin-EDTA', 'Welgene', '100ml', 'LS015-10', 'RT'],
+    ['', '26.04.29', '크리넥스', '', '', '', '']];
+  it('같은 품목은 가장 최근 주문 하나 · 온도 읽기 · Cat#/Brand 바뀐 줄', () => {
+    const r = convertPastOrders([{ name: '전체 주문목록', rows }], 'x.xlsx');
+    expect(r.items.map((x) => [x.product_name, x.cat_no, x.storage_temp, x.ordered_at])).toEqual([
+      ['DMEM, high glucose', '11965092', '4C', '2025-03-01'], ['Trypsin-EDTA', 'LS015-10', 'RT', '2023-01-01'], ['크리넥스', '', '', '2026-04-29']]);
+    expect([tempOf('-80℃'), tempOf('LN2'), tempOf('냉동')]).toEqual(['-80C', '-196C', '-20C']);
+  });
+  it('가져와서 품목명 · Cat#로 찾고, 앱 주문이 더 최근이면 그것을 쓴다', () => {
+    const env = makeEnv();
+    const items = convertPastOrders([{ name: '전체 주문목록', rows }], 'x.xlsx').items;
+    expect(env.as('u_officer')('past.import', { items })).toMatchObject({ items: 3 });
+    expect(() => env.as('u_member')('past.import', { items })).toThrow();
+    const m = env.as('u_member');
+    const hit = m('pastLookup', { q: 'LS015' }).results[0];
+    expect(hit).toMatchObject({ src: 'past', product_name: 'Trypsin-EDTA', cat_no: 'LS015-10', storage_temp: 'RT', brand: '', size: '' });
+    // 앱에서 같은 Cat#를 더 최근에 요청하면 그 주문이 나온다
+    m('cart.add', { kind: 'personal', site_id: 'site_20', team_id: 'team_1', product_name: 'DMEM new', cat_no: '11965-092', size: '1 L', quantity: 1, storage_temp: '-20C' });
+    m('order.submit', {});
+    const d = m('pastLookup', { q: 'dmem' }).results;
+    expect(d.length).toBe(1);
+    expect(d[0]).toMatchObject({ src: 'order', product_name: 'DMEM new', storage_temp: '-20C' });
+    // 다시 가져오면 통째로 바뀐다
+    expect(env.as('u_officer')('past.import', { items: items.slice(0, 1) })).toMatchObject({ items: 1, replaced: 3 });
+  });
+});
