@@ -66,3 +66,29 @@ describe('가져오기', () => {
     expect(() => env.as('u_member')('storage.importCells', { lots: conv.lots, vials: conv.vials, logs: conv.logs })).toThrow();
   });
 });
+
+import { convertEcoliSheet, splitPlace, qtyOf } from '../src/domain/ecoliImport';
+describe('E.coli 가져오기', () => {
+  const sites = [{ id: 'site_20', name: '20동' }, { id: 'site_81', name: '81동' }, { id: 'site_cichlid', name: '구로' }, { id: 'site_abion', name: '에이비온' }];
+  it('보관장소 · 보관량 읽기', () => {
+    expect(splitPlace('구로 R13-2', sites)).toEqual({ site_id: 'site_cichlid', rest: 'R13-2' });
+    expect(splitPlace('구로 Abion', sites).site_id).toBe('site_abion');
+    expect(splitPlace('시클리드', sites).site_id).toBe('site_cichlid');
+    expect([qtyOf(2), qtyOf('1개'), qtyOf('1.5mL'), qtyOf('?')]).toEqual([2, 1, 1, null]);
+  });
+  it('통합목록을 넣고 다시 넣기', () => {
+    const rows = [['구분', '명칭', '숙주생물체', '삽입유전자', '공여생물체(수정안)', 'Selection marker', '보관장소', '세부 위치', '보관량', '취급자', '일자', '비고'],
+      ['재학생', 'pcDNA3.1', 'DH5α', 'empty', '.', 'Amp', '81동', '밖 Deepfreezer', '1개', '김연구', '2026-11-11', ''],
+      ['졸업생', 'Old', 'E.coli', 'X', 'Homo sapiens', '', '20동', '', 2, '양호빈', 20180401, '']];
+    const env = makeEnv();
+    const c = convertEcoliSheet([{ name: '통합목록', rows }], env.db.all('sites'), env.db.all('users'), '2026-12-09T10:00:00+09:00');
+    expect(c.stocks.map((x) => [x.name, x.site_id, x.place_detail, x.quantity, x.migrated_kind, x.maker_user_id])).toEqual([
+      ['pcDNA3.1', 'site_81', '밖 Deepfreezer', 1, '재학', 'u_member'], ['Old', 'site_20', '', 2, '졸업', '']]);
+    env.db.transact(() => env.db.update('users', 'u_officer', { roles: ['site_admin'] }));
+    const adm = env.as('u_officer');
+    expect(adm('storage.importEcoli', { stocks: c.stocks, logs: c.logs })).toMatchObject({ stocks: 2, vials: 3 });
+    expect(() => adm('storage.importEcoli', { stocks: c.stocks, logs: c.logs })).toThrow(/이미 가져온/);
+    expect(adm('storage.importEcoli', { stocks: c.stocks, logs: c.logs, replace: true })).toMatchObject({ replaced: 2 });
+    expect(env.db.all('ecoli_stocks').length).toBe(2);
+  });
+});

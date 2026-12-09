@@ -1,6 +1,6 @@
 // 보관 관리: Cell(LN2 탱크) · E.coli stock(딥프리저) 신청 → 승인 → 기록 · 보관 현황
 import type { Ctx } from '../ctx';
-import type { Building, CellLog, CellLot, CellPayload, CellVial, EcoliPayload, PlacePick, StorageRequest, StorageSettings, StorageTank } from '../types';
+import type { Building, CellLog, CellLot, CellPayload, CellVial, EcoliLog, EcoliPayload, EcoliStock, PlacePick, StorageRequest, StorageSettings, StorageTank } from '../types';
 import { DEFAULT_STORAGE_SETTINGS } from '../types';
 import { fail, kstDate, kstIso, newId, num, uniq } from '../util';
 import { audit } from '../domain/audit';
@@ -367,4 +367,31 @@ export function importCells(ctx: Ctx, p: any) {
   for (const v of vials) ctx.db.insert('cell_vials', { ...v, take_log_id: '' });
   audit(ctx, 'storage', 'cell_import', 'import', String(oldLots.size), `${lots.length} lots · ${vials.length} vials`);
   return { lots: lots.length, vials: vials.length, replaced: oldLots.size };
+}
+
+/** 기존 E.coli stock 엑셀에서 바꾼 데이터를 한꺼번에 넣는다 (사이트 관리자) */
+export function importEcoli(ctx: Ctx, p: any) {
+  if (!ctx.scope.siteAdmin) fail('forbidden', '기존 엑셀 가져오기는 사이트 관리자만 합니다.');
+  const stocks: EcoliStock[] = Array.isArray(p.stocks) ? p.stocks : [];
+  const logs: EcoliLog[] = Array.isArray(p.logs) ? p.logs : [];
+  if (!stocks.length) fail('bad_input', '가져올 stock이 없습니다.');
+  const isMig = (id: string) => typeof id === 'string' && id.startsWith('migeco_');
+  if (![...stocks, ...logs].every((x) => isMig(x.id))) fail('bad_input', '가져오기 데이터 형식이 맞지 않습니다.');
+  const old = new Set(ctx.db.all('ecoli_stocks').filter((x) => isMig(x.id)).map((x) => x.id));
+  if (old.size) {
+    if (!p.replace) fail('bad_input', `이미 가져온 stock이 ${old.size}건 있습니다. 다시 가져오려면 ‘전에 가져온 것을 지우고 다시 넣기’를 고르세요.`);
+    const used = ctx.db.all('ecoli_logs').filter((l) => old.has(l.stock_id) && l.action !== 'migrated').length;
+    const pend = ctx.db.all('storage_requests').filter((r) => r.status === 'pending' && r.target === 'ecoli' && old.has(r.stock_id)).length;
+    if (used || pend) fail('bad_input', `가져온 stock으로 이미 Take out 기록(${used}건)이나 승인 대기 신청(${pend}건)이 있어 다시 가져올 수 없습니다.`);
+    ctx.db.removeWhere('ecoli_logs', (l) => old.has(l.stock_id));
+    ctx.db.removeWhere('ecoli_stocks', (x) => old.has(x.id));
+  }
+  const sites = new Set(ctx.db.all('sites').map((x) => x.id));
+  for (const x of stocks) {
+    if (x.site_id && !sites.has(x.site_id)) fail('bad_input', '가져오기 데이터의 사이트가 앱과 맞지 않습니다. 새로고침 후 다시 해 주세요.');
+    ctx.db.insert('ecoli_stocks', { ...x, quantity: Math.max(1, Math.round(Number(x.quantity) || 1)), created_by: '' });
+  }
+  for (const l of logs) ctx.db.insert('ecoli_logs', { ...l, approved_by: ctx.user.id });
+  audit(ctx, 'storage', 'ecoli_import', 'import', String(old.size), `${stocks.length} stocks`);
+  return { stocks: stocks.length, vials: stocks.reduce((n, x) => n + (Number(x.quantity) || 1), 0), replaced: old.size };
 }
