@@ -21,12 +21,23 @@ export function myItems(ctx: Ctx) {
   return { items: itemsWithRef(ctx, mine), stock: stockMap(ctx) };
 }
 
+/** 담기 전 필수 칸: 과제 태그 · 비고 · 내가 알아본 견적 단가 말고는 모두 */
+const REQUIRED: [keyof OrderItem, string][] = [
+  ['product_name', '품목명'], ['cat_no', 'Cat#'], ['brand', 'Brand'], ['size', '용량'], ['product_group', 'Product group'], ['exp_type', '실험 분류'], ['storage_temp', '보관 온도'],
+];
+export function requireItemFields(it: Partial<OrderItem>) {
+  const miss = REQUIRED.filter(([k]) => !String(it[k] ?? '').trim()).map(([, l]) => l);
+  if (!(Number(it.quantity) > 0)) miss.push('수량');
+  if (miss.length) fail('bad_input', `${miss.join(' · ')}을(를) 입력하세요.`);
+}
+
 export function cartAdd(ctx: Ctx, p: any) {
   const lines: any[] = Array.isArray(p?.items) ? p.items : [p];
   if (lines.length > 200) fail('bad_input', '한 번에 200건까지 담을 수 있습니다.');
   const at = kstIso(ctx.now);
   const added = lines.map((line) => {
     const input = cleanItemInput(ctx, line);
+    requireItemFields(input);
     const row = normalizeRow('order_items', {
       ...input,
       id: newId('itm'), requester_id: ctx.user.id, created_at: at, updated_at: at, status: 'cart',
@@ -41,6 +52,7 @@ export function cartUpdate(ctx: Ctx, p: any) {
   const it = own(ctx, loadItem(ctx, p.id));
   if (it.status !== 'cart') fail('bad_state', '담아 둔 품목만 고칠 수 있습니다.');
   const patch = cleanItemInput(ctx, p.patch || {}, true);
+  requireItemFields({ ...it, ...patch });
   if (patch.quantity !== undefined) patch.requested_quantity = patch.quantity;
   return { item: patchItem(ctx, it.id, patch) };
 }
@@ -100,6 +112,7 @@ export function resubmit(ctx: Ctx, p: any) {
   const it = own(ctx, loadItem(ctx, p.id));
   if (!(it.status === 'revision_requested' && it.revision_to === 'requester')) fail('bad_state', '수정 요청 받은 품목만 다시 요청할 수 있습니다.');
   const patch = cleanItemInput(ctx, p.patch || {}, true);
+  requireItemFields({ ...it, ...patch });
   const r = patchItem(ctx, it.id, {
     ...patch,
     requested_quantity: patch.quantity ?? it.quantity,

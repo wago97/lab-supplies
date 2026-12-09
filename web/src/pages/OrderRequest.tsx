@@ -106,11 +106,14 @@ export function OrderRequest() {
     kind, site_id: siteId, team_id: kind === 'personal' ? teamId : me.user.team_id || teamId, ...f, inventory_ack: ack,
     requester_quote_price: f.requester_quote_price,
   });
-  const valid = f.product_name.trim() && f.size.trim() && Number(f.quantity) > 0 && siteId && (kind === 'common' || teamId);
+  // 과제 태그 · 비고 · 내가 알아본 견적 단가 말고는 모두 필수
+  const missing = ([['product_name', '품목명'], ['cat_no', 'Cat#'], ['brand', 'Brand'], ['size', '용량'], ['product_group', 'Product group'], ['exp_type', '실험 분류'], ['storage_temp', '보관 온도']] as const)
+    .filter(([k]) => !String(f[k] || '').trim()).map(([, l]) => l as string).concat(Number(f.quantity) > 0 ? [] : ['수량']);
+  const valid = !missing.length && siteId && (kind === 'common' || teamId);
 
   const add = async () => {
     setErr('');
-    if (!valid) { setErr('품목명 · 용량 · 수량을 입력하세요.'); return; }
+    if (!valid) { setErr(missing.length ? `${missing.join(' · ')}을(를) 입력하세요. (과제 태그 · 비고 · 내가 알아본 견적 단가는 비워 둘 수 있습니다)` : '구분 · 사이트 · 팀을 고르세요.'); return; }
     if (needAck) { setErr('재고 중복을 확인하고 ‘확인했고 그래도 요청’을 체크하세요.'); return; }
     if (fixId) {
       const it = fixable.find((i) => i.id === fixId)!;
@@ -295,20 +298,20 @@ export function OrderRequest() {
                   </div>
                 )}
               </div>
-              <Field label="Cat#"><input className="input mono" placeholder="예: GSP0010" value={f.cat_no} onChange={(e) => set('cat_no', e.target.value)} /></Field>
-              <Field label="Brand"><input className="input" value={f.brand} onChange={(e) => set('brand', e.target.value)} /></Field>
+              <Field label="Cat#" req><input className="input mono" placeholder="예: GSP0010" value={f.cat_no} onChange={(e) => set('cat_no', e.target.value)} /></Field>
+              <Field label="Brand" req><input className="input" value={f.brand} onChange={(e) => set('brand', e.target.value)} /></Field>
               <Field label="용량" req><input className="input" placeholder="예: 500 mL" value={f.size} onChange={(e) => set('size', e.target.value)} /></Field>
               <Field label="수량" req><input className="input num" type="number" min={1} value={f.quantity} onChange={(e) => set('quantity', e.target.value)} /></Field>
-              <Field label="Product group"><Sel value={f.product_group} onChange={(v) => set('product_group', v)} options={opts('product_group').map((o) => o.label)} /></Field>
-              <Field label="실험 분류"><Sel value={f.exp_type} onChange={(v) => set('exp_type', v)} options={opts('exp_type').map((o) => o.label)} /></Field>
+              <Field label="Product group" req><Sel value={f.product_group} onChange={(v) => set('product_group', v)} options={opts('product_group').map((o) => o.label)} /></Field>
+              <Field label="실험 분류" req><Sel value={f.exp_type} onChange={(v) => set('exp_type', v)} options={opts('exp_type').map((o) => o.label)} /></Field>
               <Field label="과제 태그 · 선택"><Sel value={f.project_tag} onChange={(v) => set('project_tag', v)} options={opts('project_tag').map((o) => o.label)} empty="없음" /></Field>
-              <Field label="보관 온도 · 선택">
+              <Field label="보관 온도" req>
                 <select className="select" value={f.storage_temp} onChange={(e) => set('storage_temp', e.target.value as Temp)}>
                   <option value="" disabled hidden>보관 온도 고르기</option>
                   {TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}
                 </select>
               </Field>
-              <div style={{ gridColumn: '1 / -1' }}><Field label="비고"><input className="input" placeholder="링크, 대체품, 급한 이유 등" value={f.note} onChange={(e) => set('note', e.target.value)} /></Field></div>
+              <div style={{ gridColumn: '1 / -1' }}><Field label="비고 · 선택"><input className="input" placeholder="링크, 대체품, 급한 이유 등" value={f.note} onChange={(e) => set('note', e.target.value)} /></Field></div>
             </div>
             <div className="form-grid">
               <div className="note col" style={{ gap: 2 }}>
@@ -331,6 +334,7 @@ export function OrderRequest() {
             )}
             {err && <div className="err" role="alert">{err}</div>}
             <div className="row" style={{ justifyContent: 'flex-end' }}>
+              {missing.length > 0 && <span className="small" style={{ color: '#B42318', marginRight: 'auto' }}>아직 비어 있는 필수 칸: {missing.join(' · ')}</span>}
               <button className="btn ghost" onClick={reset}>입력 지우기</button>
               <button className="btn primary" onClick={add} disabled={!valid || needAck}>{fixId ? '고쳐서 다시 요청' : editId ? '고친 내용 저장' : <><Icon name="add" />담기</>}</button>
             </div>

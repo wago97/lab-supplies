@@ -204,3 +204,14 @@ describe('사용자 지우기', () => {
     expect([back.active, back.deleted_at]).toEqual([true, '']);
   });
 });
+
+describe('담기 필수 칸', () => {
+  it('과제 태그 · 견적 단가 말고는 모두 있어야 담긴다', () => {
+    const env = makeEnv();
+    const m = env.as('u_member');
+    expect(() => m('cart.add', { ...ITEM, brand: '', exp_type: '' })).toThrow(/Brand · 실험 분류/);
+    expect(() => m('cart.add', { ...ITEM, storage_temp: '' })).toThrow(/보관 온도/);
+    const a = m('cart.add', { ...ITEM, project_tag: '', note: '', requester_quote_price: '' }).items[0];
+    expect(() => m('cart.update', { id: a.id, patch: { cat_no: '' } })).toThrow(/Cat#/);
+  });
+});

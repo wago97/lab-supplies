@@ -49,4 +49,4 @@ export function makeEnv(start = '2026-10-07T10:00:00+09:00') {
   return { env, db, now, sent, quota, as, admin };
 }
 
-export const ITEM = { kind: 'personal', site_id: 'site_20', team_id: 'team_1', product_name: 'DMEM', cat_no: '11965-092', quantity: 2, product_group: 'Medium', storage_temp: '4C' };
+export const ITEM = { kind: 'personal', site_id: 'site_20', team_id: 'team_1', product_name: 'DMEM', cat_no: '11965-092', quantity: 2, product_group: 'Medium', storage_temp: '4C', brand: 'Gibco', size: '500 mL', exp_type: 'Cell culture', note: '-' };

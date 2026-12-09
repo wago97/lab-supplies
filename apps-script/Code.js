@@ -788,12 +788,30 @@ ${ctx.appUrl}` });
     const mine = ctx.db.all("order_items").filter((i) => i.requester_id === ctx.user.id);
     return { items: itemsWithRef(ctx, mine), stock: stockMap(ctx) };
   }
+  var REQUIRED = [
+    ["product_name", "품목명"],
+    ["cat_no", "Cat#"],
+    ["brand", "Brand"],
+    ["size", "용량"],
+    ["product_group", "Product group"],
+    ["exp_type", "실험 분류"],
+    ["storage_temp", "보관 온도"]
+  ];
+  function requireItemFields(it) {
+    const miss = REQUIRED.filter(([k]) => {
+      var _a;
+      return !String((_a = it[k]) != null ? _a : "").trim();
+    }).map(([, l]) => l);
+    if (!(Number(it.quantity) > 0)) miss.push("수량");
+    if (miss.length) fail("bad_input", `${miss.join(" · ")}을(를) 입력하세요.`);
+  }
   function cartAdd(ctx, p) {
     const lines2 = Array.isArray(p == null ? void 0 : p.items) ? p.items : [p];
     if (lines2.length > 200) fail("bad_input", "한 번에 200건까지 담을 수 있습니다.");
     const at = kstIso(ctx.now);
     const added = lines2.map((line) => {
       const input = cleanItemInput(ctx, line);
+      requireItemFields(input);
       const row = normalizeRow("order_items", {
         ...input,
         id: newId("itm"),
@@ -812,6 +830,7 @@ ${ctx.appUrl}` });
     const it = own(ctx, loadItem(ctx, p.id));
     if (it.status !== "cart") fail("bad_state", "담아 둔 품목만 고칠 수 있습니다.");
     const patch = cleanItemInput(ctx, p.patch || {}, true);
+    requireItemFields({ ...it, ...patch });
     if (patch.quantity !== void 0) patch.requested_quantity = patch.quantity;
     return { item: patchItem(ctx, it.id, patch) };
   }
@@ -868,6 +887,7 @@ ${ctx.appUrl}` });
     const it = own(ctx, loadItem(ctx, p.id));
     if (!(it.status === "revision_requested" && it.revision_to === "requester")) fail("bad_state", "수정 요청 받은 품목만 다시 요청할 수 있습니다.");
     const patch = cleanItemInput(ctx, p.patch || {}, true);
+    requireItemFields({ ...it, ...patch });
     const r = patchItem(ctx, it.id, {
       ...patch,
       requested_quantity: (_a = patch.quantity) != null ? _a : it.quantity,
