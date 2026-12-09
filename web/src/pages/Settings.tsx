@@ -10,25 +10,28 @@ import { DelegatesAdmin, MinQty, QuickReasonsAdmin, StorageSettingsSection, Vend
 import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName, Round, Temp } from '../../../server/src/types';
 import { teamLeads } from '../../../server/src/types';
 
-function UserSelect({ value, onChange, label, teamId, emptyLabel, exclude }: { value: string; onChange: (v: string) => void; label: string; teamId?: string; emptyLabel?: string; exclude?: string }) {
-  const { me, teamName } = useSession();
+function UserSelect({ value, onChange, label, teamId, siteId, emptyLabel, exclude }: { value: string; onChange: (v: string) => void; label: string; teamId?: string; siteId?: string; emptyLabel?: string; exclude?: string }) {
+  const { me, teamName, siteName } = useSession();
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
   const all = me.directory.slice().sort(byName).filter((u) => !exclude || u.id !== exclude);
-  const opt = (u: (typeof all)[number], withTeam = false) => <option key={u.id} value={u.id}>{u.name}{withTeam ? ` · ${teamName(u.team_id) || '팀 없음'}` : ''}</option>;
-  if (teamId === undefined) return (
+  // 팀장은 팀으로, 공용물품 관리자 · 동장은 근무 사이트로 나눠 같은 곳 사람을 위에 보여 준다
+  const group = teamId !== undefined ? { of: (u: (typeof all)[number]) => u.team_id === teamId, here: '이 팀', there: '다른 팀', tag: (u: (typeof all)[number]) => teamName(u.team_id) || '팀 없음' }
+    : siteId !== undefined ? { of: (u: (typeof all)[number]) => u.work_site_id === siteId, here: '이 사이트 근무', there: '다른 사이트', tag: (u: (typeof all)[number]) => siteName(u.work_site_id) || '사이트 없음' }
+    : null;
+  const opt = (u: (typeof all)[number], tag?: string) => <option key={u.id} value={u.id}>{u.name}{tag ? ` · ${tag}` : ''}</option>;
+  if (!group) return (
     <select className="select sm" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={{ minWidth: 140 }}>
       <option value="">{emptyLabel || '지정 필요'}</option>
       {all.map((u) => opt(u))}
     </select>
   );
-  // 팀장: 이 팀으로 등록된 사람을 먼저, 그 아래에 다른 팀 사람
-  const mine = all.filter((u) => u.team_id === teamId);
-  const others = all.filter((u) => u.team_id !== teamId);
+  const mine = all.filter(group.of);
+  const others = all.filter((u) => !group.of(u));
   return (
     <select className="select sm" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={{ minWidth: 160 }}>
       <option value="">{emptyLabel || '지정 필요'}</option>
-      <optgroup label={mine.length ? '이 팀' : '이 팀 (등록된 팀원 없음)'}>{mine.map((u) => opt(u))}</optgroup>
-      {others.length > 0 && <optgroup label="다른 팀">{others.map((u) => opt(u, true))}</optgroup>}
+      <optgroup label={mine.length ? group.here : `${group.here} (등록된 사람 없음)`}>{mine.map((u) => opt(u))}</optgroup>
+      {others.length > 0 && <optgroup label={group.there}>{others.map((u) => opt(u, group.tag(u)))}</optgroup>}
     </select>
   );
 }
@@ -121,12 +124,12 @@ function Sites() {
     const d = { ...s, ...draft[s.id] };
     confirm({
       title: `${s.name} 설정을 바꿀까요?`,
-      lines: [`공용물품 관리자 ${d.manager_user_id ? name(d.manager_user_id) : '지정 필요'} · 동장 ${d.head_user_id ? name(d.head_user_id) : '지정 필요'}`, `배송지 표기: ${d.ship_label}`, '승인 범위가 바로 바뀝니다. 진행 중인 승인 대기 건도 새 담당자에게 보입니다.'],
+      lines: [...(d.name !== s.name ? [`사이트 이름: ${s.name} → ${d.name}`] : []), `공용물품 관리자 ${d.manager_user_id ? name(d.manager_user_id) : '지정 필요'} · 동장 ${d.head_user_id ? name(d.head_user_id) : '지정 필요'}`, `배송지 표기: ${d.ship_label}`, '승인 범위가 바로 바뀝니다. 진행 중인 승인 대기 건도 새 담당자에게 보입니다.'],
       run: () => act('site.save', d, '저장했습니다').then(() => setDraft({ ...draft, [s.id]: {} })),
     });
   };
   return (
-    <Section title="사이트" tag="공용물품 · 재고" desc="사이트마다 공용물품 관리자 1명과 동장 1명을 둡니다. 공용물품 관리자는 공용물품 승인과 입고를, 동장은 그 사이트로 오는 주문 전체를 관리합니다. 배송지 표기는 업체 발주서에 그대로 들어갑니다.">
+    <Section title="사이트" tag="공용물품 · 재고" desc="사이트마다 공용물품 관리자 1명과 동장 1명을 둡니다. 공용물품 관리자는 공용물품 승인과 입고를, 동장은 그 사이트로 오는 주문 전체를 관리합니다. 배송지 표기는 업체 발주서에 그대로 들어갑니다. 담당자 목록 위쪽에는 사용자 등록에서 그 사이트를 근무 사이트로 둔 사람이, 아래쪽에는 다른 사람이 나옵니다. 사이트 이름은 칸을 눌러 고칠 수 있습니다.">
       <div className="tbl-wrap" style={{ margin: '0 -24px' }}>
         <table className="tbl" style={{ minWidth: 980 }}>
           <thead><tr><th>사이트</th><th>공용물품 관리자</th><th>동장</th><th>배송지 표기</th><th>보관 장소</th><th></th></tr></thead>
@@ -137,9 +140,9 @@ function Sites() {
               const places = me.places.filter((p) => p.site_id === s.id);
               return [
                 <tr key={s.id}>
-                  <td className="bold">{s.name}</td>
-                  <td><UserSelect label={`${s.name} 공용물품 관리자`} value={d.manager_user_id} onChange={(v) => setDraft({ ...draft, [s.id]: { ...draft[s.id], manager_user_id: v } })} /></td>
-                  <td><UserSelect label={`${s.name} 동장`} value={d.head_user_id} onChange={(v) => setDraft({ ...draft, [s.id]: { ...draft[s.id], head_user_id: v } })} /></td>
+                  <td><input className="input sm bold" style={{ width: 110 }} aria-label="사이트 이름" value={d.name} onChange={(e) => setDraft({ ...draft, [s.id]: { ...draft[s.id], name: e.target.value } })} /></td>
+                  <td><UserSelect label={`${s.name} 공용물품 관리자`} siteId={s.id} value={d.manager_user_id} onChange={(v) => setDraft({ ...draft, [s.id]: { ...draft[s.id], manager_user_id: v } })} /></td>
+                  <td><UserSelect label={`${s.name} 동장`} siteId={s.id} value={d.head_user_id} onChange={(v) => setDraft({ ...draft, [s.id]: { ...draft[s.id], head_user_id: v } })} /></td>
                   <td><input className="input sm" style={{ minWidth: 260 }} aria-label="배송지 표기" value={d.ship_label} onChange={(e) => setDraft({ ...draft, [s.id]: { ...draft[s.id], ship_label: e.target.value } })} /></td>
                   <td><button className="link-btn" onClick={() => setOpen(open === s.id ? null : s.id)}>{places.length}곳 · 편집</button></td>
                   <td>{dirty && <button className="btn primary sm" onClick={() => saveSite(s)}>저장</button>}</td>

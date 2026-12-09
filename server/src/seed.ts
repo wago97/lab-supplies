@@ -7,7 +7,7 @@ export const SEED_TEAMS = ['LBx', 'Discovery + Multispecific', 'CGT', 'Immunomod
 export const SEED_SITES: { id: string; name: string; ship_label: string; hint: string }[] = [
   { id: 'site_81', name: '81동', ship_label: '강영임 - (서울대, 81동) 이혁주', hint: '중앙실험실 · 정제실 · 패닝룸 · 생공연' },
   { id: 'site_20', name: '20동', ship_label: '강영임 - (서울대, 20동) 박서연', hint: 'RT · 시약장 · 4도 챔버 · 컬쳐룸' },
-  { id: 'site_cichlid', name: '시클리드', ship_label: '강영임 - (구로) 남궁이서', hint: '실험실 · 셀방 · 창고' },
+  { id: 'site_cichlid', name: '구로', ship_label: '강영임 - (구로) 남궁이서', hint: '실험실 · 셀방 · 창고' },
   { id: 'site_abion', name: '에이비온', ship_label: '강영임 - (에이비온) 이윤주', hint: '셀룸 · 915호 · 903호 · Cold Room' },
   { id: 'site_siheung', name: '시흥', ship_label: '강영임 - (시흥) 신수민', hint: '' },
 ];
