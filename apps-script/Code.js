@@ -489,7 +489,7 @@ ${ctx.appUrl}` });
     inbox: { id: "s", user_id: "s", kind: "s", title: "s", body: "s", item_id: "s", created_at: "s", read: "b" },
     email_log: { id: "s", count: "n" },
     // 예전 주문 목록에서 가져온 품목 (주문 요청 품목명 자동완성용 · 품목마다 가장 최근 주문 한 줄)
-    past_items: { id: "s", product_name: "s", cat_no: "s", cat_no_norm: "s", storage_temp: "s", ordered_at: "s", source: "s", brand: "s" },
+    past_items: { id: "s", product_name: "s", cat_no: "s", cat_no_norm: "s", storage_temp: "s", ordered_at: "s", source: "s", brand: "s", size: "s", product_group: "s", exp_type: "s" },
     approval_delegates: { id: "s", approver_id: "s", delegate_id: "s", starts_on: "s", ends_on: "s", note: "s", created_by: "s", created_at: "s", revoked_at: "s" },
     quick_reasons: { id: "s", scope: "s", label: "s", sort_order: "n", active: "b" },
     stock_audits: { id: "s", site_id: "s", user_id: "s", at: "s", checked_count: "n", changed_count: "n" },
@@ -941,7 +941,7 @@ ${ctx.appUrl}` });
       exp_type: it.exp_type,
       last_price: it.cat_no_norm ? (_b = (_a = last.get(it.cat_no_norm)) == null ? void 0 : _a.price) != null ? _b : null : null,
       last_at: it.cat_no_norm ? (_d = (_c = last.get(it.cat_no_norm)) == null ? void 0 : _c.at) != null ? _d : "" : ""
-    } : { src: "past", product_name: x.product_name, cat_no: x.cat_no, brand: x.brand || "", size: "", product_group: "", storage_temp: x.storage_temp, exp_type: "", last_price: null, last_at: h.at };
+    } : { src: "past", product_name: x.product_name, cat_no: x.cat_no, brand: x.brand || "", size: x.size || "", product_group: x.product_group || "", storage_temp: x.storage_temp, exp_type: x.exp_type || "", last_price: null, last_at: h.at };
   }
   function pastLookup(ctx, p) {
     const q = String((p == null ? void 0 : p.q) || "").trim().toLowerCase();
@@ -967,25 +967,51 @@ ${ctx.appUrl}` });
     const items = Array.isArray(p.items) ? p.items : [];
     if (!items.length) fail("bad_input", "가져올 품목이 없습니다.");
     if (items.length > 2e4) fail("bad_input", "한 번에 2만 품목까지 가져올 수 있습니다.");
-    const removed = ctx.db.removeWhere("past_items", () => true);
-    let n = 0;
-    for (const x of items) {
+    const clean = (x) => {
       const name = String(x.product_name || "").trim().slice(0, 300);
-      if (!name) continue;
       const cat = String(x.cat_no || "").trim().slice(0, 100);
-      ctx.db.insert("past_items", {
-        id: `past_${++n}`,
+      const t = (v) => String(v || "").trim().slice(0, 100);
+      return {
         product_name: name,
         cat_no: cat,
         cat_no_norm: catNorm(cat),
-        brand: String(x.brand || "").trim().slice(0, 100),
+        brand: t(x.brand),
+        size: t(x.size),
+        product_group: t(x.product_group),
+        exp_type: t(x.exp_type),
         storage_temp: ["RT", "4C", "-20C", "-80C", "-196C"].includes(x.storage_temp) ? x.storage_temp : "",
-        ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || "")) ? x.ordered_at : "",
+        ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || "")) ? String(x.ordered_at) : "",
         source: String(x.source || "").slice(0, 100)
-      });
+      };
+    };
+    const key = (x) => x.cat_no_norm || `name:${x.product_name.toLowerCase()}`;
+    const FIELDS = ["cat_no", "brand", "size", "product_group", "exp_type", "storage_temp"];
+    const merged = /* @__PURE__ */ new Map();
+    let removed = 0;
+    if (p.merge) for (const x of ctx.db.all("past_items")) merged.set(key(x), clean(x));
+    else removed = ctx.db.all("past_items").length;
+    let added = 0, updated = 0;
+    for (const raw of items) {
+      const x = clean(raw);
+      if (!x.product_name) continue;
+      const k = key(x);
+      const cur = merged.get(k);
+      if (!cur) {
+        merged.set(k, x);
+        added++;
+        continue;
+      }
+      const [newer, older] = x.ordered_at >= cur.ordered_at ? [x, cur] : [cur, x];
+      const next = { ...newer };
+      for (const f of FIELDS) if (!next[f]) next[f] = older[f];
+      if (JSON.stringify(next) !== JSON.stringify(cur)) updated++;
+      merged.set(k, next);
     }
-    audit(ctx, "past_items", "import", "import", String(removed), String(n));
-    return { items: n, replaced: removed };
+    ctx.db.removeWhere("past_items", () => true);
+    let n = 0;
+    for (const x of merged.values()) ctx.db.insert("past_items", { id: `past_${++n}`, ...x });
+    audit(ctx, "past_items", "import", p.merge ? "merge" : "import", String(removed), String(n));
+    return { items: n, added, updated, replaced: removed, merged: !!p.merge };
   }
   function pastCount(ctx) {
     var _a;

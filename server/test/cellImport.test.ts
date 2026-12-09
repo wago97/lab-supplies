@@ -113,7 +113,7 @@ describe('예전 주문 목록', () => {
     expect(() => env.as('u_member')('past.import', { items })).toThrow();
     const m = env.as('u_member');
     const hit = m('pastLookup', { q: 'LS015' }).results[0];
-    expect(hit).toMatchObject({ src: 'past', product_name: 'Trypsin-EDTA', cat_no: 'LS015-10', storage_temp: 'RT', brand: 'Welgene', size: '' });
+    expect(hit).toMatchObject({ src: 'past', product_name: 'Trypsin-EDTA', cat_no: 'LS015-10', storage_temp: 'RT', brand: 'Welgene', size: '100ml' });
     // 앱에서 같은 Cat#를 더 최근에 요청하면 그 주문이 나온다
     m('cart.add', { kind: 'personal', site_id: 'site_20', team_id: 'team_1', product_name: 'DMEM new', cat_no: '11965-092', size: '1 L', quantity: 1, storage_temp: '-20C', brand: 'Gibco', product_group: 'Medium', exp_type: 'Cell culture', note: '-' });
     m('order.submit', {});
@@ -122,5 +122,17 @@ describe('예전 주문 목록', () => {
     expect(d[0]).toMatchObject({ src: 'order', product_name: 'DMEM new', storage_temp: '-20C' });
     // 다시 가져오면 통째로 바뀐다
     expect(env.as('u_officer')('past.import', { items: items.slice(0, 1) })).toMatchObject({ items: 1, replaced: 3 });
+  });
+});
+
+describe('예전 주문 목록 더하기', () => {
+  it('같은 품목은 더 최근 줄, 비어 있는 칸은 채운다', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    off('past.import', { items: [{ product_name: 'Tip old', cat_no: 'T-1', brand: 'SPL', size: 'box', ordered_at: '2026-10-01' }] });
+    const r = off('past.import', { merge: true, items: [{ product_name: 'Tip new', cat_no: 'T1', storage_temp: 'RT', ordered_at: '2026-11-20' }, { product_name: 'Other', cat_no: 'O-1', ordered_at: '2026-11-01' }] });
+    expect(r).toMatchObject({ items: 2, added: 1, updated: 1 });
+    const t = env.db.all('past_items').find((x) => x.cat_no_norm === 'T1')!;
+    expect([t.product_name, t.brand, t.size, t.storage_temp, t.ordered_at]).toEqual(['Tip new', 'SPL', 'box', 'RT', '2026-11-20']);
   });
 });

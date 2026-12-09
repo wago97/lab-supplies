@@ -157,7 +157,7 @@ function pastRow(ctx: Ctx, h: PastHit, last: ReturnType<typeof buildLastPriceMap
       storage_temp: it.storage_temp, exp_type: it.exp_type, last_price: it.cat_no_norm ? last.get(it.cat_no_norm)?.price ?? null : null,
       last_at: it.cat_no_norm ? last.get(it.cat_no_norm)?.at ?? '' : '',
     }
-    : { src: 'past' as const, product_name: x!.product_name, cat_no: x!.cat_no, brand: x!.brand || '', size: '', product_group: '', storage_temp: x!.storage_temp, exp_type: '', last_price: null, last_at: h.at };
+    : { src: 'past' as const, product_name: x!.product_name, cat_no: x!.cat_no, brand: x!.brand || '', size: x!.size || '', product_group: x!.product_group || '', storage_temp: x!.storage_temp, exp_type: x!.exp_type || '', last_price: null, last_at: h.at };
 }
 
 export function pastLookup(ctx: Ctx, p: any) {
@@ -185,26 +185,47 @@ export function pastCatalog(ctx: Ctx) {
   return { items: pack(pastHits(ctx, '').sort((a, b) => b.at.localeCompare(a.at)).map((h) => pastRow(ctx, h, last))) };
 }
 
-/** 예전 주문 목록 가져오기: 자동완성용 품목을 통째로 바꾼다 (행정담당자 · 사이트 관리자) */
+/** 예전 주문 목록 가져오기 (행정담당자 · 사이트 관리자). 기본은 통째로 바꾸기, merge면 지금 목록에 더한다:
+ *  같은 품목은 더 최근 주문 줄로 바꾸고, 어느 쪽이든 비어 있는 칸은 다른 쪽 값으로 채운다 */
 export function pastImport(ctx: Ctx, p: any) {
   requireAdmin(ctx);
   const items: PastItem[] = Array.isArray(p.items) ? p.items : [];
   if (!items.length) fail('bad_input', '가져올 품목이 없습니다.');
   if (items.length > 20000) fail('bad_input', '한 번에 2만 품목까지 가져올 수 있습니다.');
-  const removed = ctx.db.removeWhere('past_items', () => true);
-  let n = 0;
-  for (const x of items) {
+  const clean = (x: any) => {
     const name = String(x.product_name || '').trim().slice(0, 300);
-    if (!name) continue;
     const cat = String(x.cat_no || '').trim().slice(0, 100);
-    ctx.db.insert('past_items', {
-      id: `past_${++n}`, product_name: name, cat_no: cat, cat_no_norm: catNorm(cat), brand: String(x.brand || '').trim().slice(0, 100),
+    const t = (v: unknown) => String(v || '').trim().slice(0, 100);
+    return {
+      product_name: name, cat_no: cat, cat_no_norm: catNorm(cat), brand: t(x.brand), size: t(x.size), product_group: t(x.product_group), exp_type: t(x.exp_type),
       storage_temp: (['RT', '4C', '-20C', '-80C', '-196C'].includes(x.storage_temp) ? x.storage_temp : '') as Temp,
-      ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || '')) ? x.ordered_at : '', source: String(x.source || '').slice(0, 100),
-    });
+      ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || '')) ? String(x.ordered_at) : '', source: String(x.source || '').slice(0, 100),
+    };
+  };
+  const key = (x: { cat_no_norm: string; product_name: string }) => x.cat_no_norm || `name:${x.product_name.toLowerCase()}`;
+  const FIELDS = ['cat_no', 'brand', 'size', 'product_group', 'exp_type', 'storage_temp'] as const;
+  const merged = new Map<string, ReturnType<typeof clean>>();
+  let removed = 0;
+  if (p.merge) for (const x of ctx.db.all('past_items')) merged.set(key(x), clean(x));
+  else removed = ctx.db.all('past_items').length;
+  let added = 0, updated = 0;
+  for (const raw of items) {
+    const x = clean(raw);
+    if (!x.product_name) continue;
+    const k = key(x);
+    const cur = merged.get(k);
+    if (!cur) { merged.set(k, x); added++; continue; }
+    const [newer, older] = x.ordered_at >= cur.ordered_at ? [x, cur] : [cur, x];
+    const next = { ...newer };
+    for (const f of FIELDS) if (!next[f]) (next as any)[f] = older[f];
+    if (JSON.stringify(next) !== JSON.stringify(cur)) updated++;
+    merged.set(k, next);
   }
-  audit(ctx, 'past_items', 'import', 'import', String(removed), String(n));
-  return { items: n, replaced: removed };
+  ctx.db.removeWhere('past_items', () => true);
+  let n = 0;
+  for (const x of merged.values()) ctx.db.insert('past_items', { id: `past_${++n}`, ...x });
+  audit(ctx, 'past_items', 'import', p.merge ? 'merge' : 'import', String(removed), String(n));
+  return { items: n, added, updated, replaced: removed, merged: !!p.merge };
 }
 
 export function pastCount(ctx: Ctx) {
