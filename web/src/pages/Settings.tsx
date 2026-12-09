@@ -11,16 +11,24 @@ import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName,
 import { teamLeads } from '../../../server/src/types';
 
 function UserSelect({ value, onChange, label, teamId, emptyLabel, exclude }: { value: string; onChange: (v: string) => void; label: string; teamId?: string; emptyLabel?: string; exclude?: string }) {
-  const { me } = useSession();
+  const { me, teamName } = useSession();
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
-  const all = me.directory.slice().sort(byName);
-  // 팀이 주어지면 사용자 등록에서 그 팀으로 등록된 사람만 보여 준다 (이미 지정된 사람은 다른 팀이어도 남겨 둠)
-  const list = (teamId === undefined ? all : all.filter((u) => u.team_id === teamId || u.id === value)).filter((u) => !exclude || u.id !== exclude);
-  const empty = teamId !== undefined && !all.some((u) => u.team_id === teamId);
-  return (
+  const all = me.directory.slice().sort(byName).filter((u) => !exclude || u.id !== exclude);
+  const opt = (u: (typeof all)[number], withTeam = false) => <option key={u.id} value={u.id}>{u.name}{withTeam ? ` · ${teamName(u.team_id) || '팀 없음'}` : ''}</option>;
+  if (teamId === undefined) return (
     <select className="select sm" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={{ minWidth: 140 }}>
-      <option value="">{empty ? '팀원 없음 · 사용자 등록에서 팀 지정' : emptyLabel || '지정 필요'}</option>
-      {list.map((u) => <option key={u.id} value={u.id}>{u.name}{teamId !== undefined && u.team_id !== teamId ? ' (다른 팀)' : ''}</option>)}
+      <option value="">{emptyLabel || '지정 필요'}</option>
+      {all.map((u) => opt(u))}
+    </select>
+  );
+  // 팀장: 이 팀으로 등록된 사람을 먼저, 그 아래에 다른 팀 사람
+  const mine = all.filter((u) => u.team_id === teamId);
+  const others = all.filter((u) => u.team_id !== teamId);
+  return (
+    <select className="select sm" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} style={{ minWidth: 160 }}>
+      <option value="">{emptyLabel || '지정 필요'}</option>
+      <optgroup label={mine.length ? '이 팀' : '이 팀 (등록된 팀원 없음)'}>{mine.map((u) => opt(u))}</optgroup>
+      {others.length > 0 && <optgroup label="다른 팀">{others.map((u) => opt(u, true))}</optgroup>}
     </select>
   );
 }
@@ -76,9 +84,8 @@ function Teams() {
     });
   };
   const [adding, setAdding] = useState('');
-  const empty = (teamId: string) => !me.directory.some((u) => u.team_id === teamId);
   return (
-    <Section title="팀 관리" tag="개인물품" desc="팀을 추가하면 주문 요청 화면과 승인함에 바로 생깁니다. 팀장은 사용자 등록에서 그 팀으로 등록된 사람 중에서 고르며, 두 명까지 둘 수 있습니다(둘 중 한 사람이 승인하면 됩니다). 팀을 없애면 비활성화됩니다." action={
+    <Section title="팀 관리" tag="개인물품" desc="팀을 추가하면 주문 요청 화면과 승인함에 바로 생깁니다. 팀장은 두 명까지 둘 수 있습니다(둘 중 한 사람이 승인하면 됩니다). 목록 위쪽에 이 팀으로 등록된 사람이, 아래쪽에 다른 팀 사람이 나옵니다. 팀을 없애면 비활성화됩니다." action={
       <div className="row"><input className="input sm" placeholder="새 팀 이름" aria-label="새 팀 이름" value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && adding.trim()) { e.preventDefault(); save(null, { name: adding.trim() }); } }} /><button className={`btn sm ${adding.trim() ? 'primary' : 'outline'}`} disabled={!adding.trim()} title={adding.trim() ? '' : '왼쪽 칸에 팀 이름을 먼저 적으세요'} onClick={() => save(null, { name: adding.trim() })}>+ 팀 추가</button></div>}>
       {me.teams.map((t) => {
         const d = { ...t, ...draft[t.id] };
@@ -93,14 +100,8 @@ function Teams() {
             </div>
             <div className="row" style={{ gap: 8 }}>
               <span className="small muted" style={{ width: 40 }}>팀장</span>
-              {empty(t.id) && !teamLeads(t).length ? (
-                <span className="small muted">팀원 없음 · 사용자 등록에서 이 팀으로 등록된 사람이 있어야 고를 수 있습니다</span>
-              ) : (
-                <>
-                  <UserSelect label={`${t.name} 팀장`} teamId={t.id} exclude={d.lead2_user_id} value={d.lead_user_id} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead_user_id: v } })} />
-                  <UserSelect label={`${t.name} 팀장 2`} teamId={t.id} emptyLabel="+ 두 번째 팀장 (선택)" exclude={d.lead_user_id} value={d.lead2_user_id || ''} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead2_user_id: v } })} />
-                </>
-              )}
+              <UserSelect label={`${t.name} 팀장`} teamId={t.id} exclude={d.lead2_user_id} value={d.lead_user_id} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead_user_id: v } })} />
+              <UserSelect label={`${t.name} 팀장 2`} teamId={t.id} emptyLabel="+ 두 번째 팀장 (선택)" exclude={d.lead_user_id} value={d.lead2_user_id || ''} onChange={(v) => setDraft({ ...draft, [t.id]: { ...draft[t.id], lead2_user_id: v } })} />
             </div>
           </div>
         );
