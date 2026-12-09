@@ -44,7 +44,7 @@ export function siteSave(ctx: Ctx, p: any) {
   return { site: ctx.db.insert('sites', { id: newId('site'), sort_order: ctx.db.all('sites').length + 1, ...patch }) };
 }
 
-const TEMPS: Temp[] = ['RT', '4C', '-20C', '-80C', ''];
+const TEMPS: Temp[] = ['RT', '4C', '-20C', '-80C', '-196C', ''];
 export function placeSave(ctx: Ctx, p: any) {
   requireAdmin(ctx);
   const site = ctx.db.get('sites', s(p.site_id)) || fail('bad_input', '사이트를 고르세요.');

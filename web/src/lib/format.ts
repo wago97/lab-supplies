@@ -37,10 +37,11 @@ export const TEMP: Record<string, { label: string; long: string; bg: string; fg:
   RT: { label: '실온', long: '실온', bg: '#F1EEE6', fg: '#5E5646' },
   '4C': { label: '4℃', long: '4℃ 냉장', bg: '#E3EAFB', fg: '#123C9C' },
   '-20C': { label: '−20℃', long: '−20℃ 냉동', bg: '#E9E6F8', fg: '#3F2D8F' },
-  '-80C': { label: '−80℃', long: '−80℃ 초저온', bg: '#001871', fg: '#FFFFFF' },
+  '-80C': { label: '−80℃', long: '−80℃', bg: '#001871', fg: '#FFFFFF' },
+  '-196C': { label: '−196℃', long: '−196℃', bg: '#0B2B3F', fg: '#FFFFFF' },
   '': { label: '모름', long: '모름', bg: '#F1EEE6', fg: '#5E5646' },
 };
-export const TEMP_OPTIONS: Temp[] = ['RT', '4C', '-20C', '-80C', ''];
+export const TEMP_OPTIONS: Temp[] = ['RT', '4C', '-20C', '-80C', '-196C', ''];
 
 export const SOURCE: Record<RefSource, { label: string; bg: string; fg: string; note: string }> = {
   admin: { label: '행정 업데이트', bg: '#E9E6F8', fg: '#3F2D8F', note: '행정담당자가 새로 넣은 가격' },

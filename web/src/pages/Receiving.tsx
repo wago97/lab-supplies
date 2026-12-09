@@ -60,7 +60,7 @@ export function Receiving() {
     return { text: v < r ? `${base} · ${r - v}개 덜 받음` : `${base} · ${v - r}개 더 받음`, off: true };
   };
   const filtersOn = !!(site || vendor || who || term || delayedOnly);
-  const tempLine = (it: OrderItem) => `보관 온도 ${TEMP[it.storage_temp]?.long || '모름'}${it.storage_temp === '4C' || it.storage_temp === '-20C' || it.storage_temp === '-80C' ? ' · 수령 후 바로 넣어 주세요' : ''}`;
+  const tempLine = (it: OrderItem) => `보관 온도 ${TEMP[it.storage_temp]?.long || '모름'}${it.storage_temp === '4C' || it.storage_temp === '-20C' || it.storage_temp === '-80C' || it.storage_temp === '-196C' ? ' · 수령 후 바로 넣어 주세요' : ''}`;
   const doneLine = `${recent.filter((i) => i.status === 'received').length ? `수령 완료 ${recent.filter((i) => i.status === 'received').length}건 · 재고에 추가됨` : ''}${waitingAll.some((i) => i.received_qty > 0) ? `${recent.length ? ' · ' : ''}부분 입고 ${waitingAll.filter((i) => i.received_qty > 0).length}건` : ''}`;
 
   const receiveOne = (it: OrderItem) => {

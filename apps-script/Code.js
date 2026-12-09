@@ -239,7 +239,7 @@ var LabApp = (() => {
     for (const r of ctx.db.all("inventory_items")) if (r.cat_no_norm) m[`${r.site_id}|${r.cat_no_norm}`] = (m[`${r.site_id}|${r.cat_no_norm}`] || 0) + r.quantity;
     return m;
   }
-  var TEMPS = ["RT", "4C", "-20C", "-80C", ""];
+  var TEMPS = ["RT", "4C", "-20C", "-80C", "-196C", ""];
   var str = (v, max = 300) => String(v != null ? v : "").trim().slice(0, max);
   function cleanItemInput(ctx, p, partial2 = false) {
     var _a;
@@ -1603,7 +1603,7 @@ ${ctx.appUrl}` });
     const s2 = ctx.scope;
     return isAdminish(s2) || s2.managerSiteIds.includes(siteId) || s2.headSiteIds.includes(siteId) || s2.leadTeamIds.length > 0 && ctx.user.work_site_id === siteId;
   }
-  var TEMPS2 = ["RT", "4C", "-20C", "-80C", ""];
+  var TEMPS2 = ["RT", "4C", "-20C", "-80C", "-196C", ""];
   function adjust(ctx, p) {
     var _a, _b;
     let inv = ctx.db.get("inventory_items", p.id) || fail("not_found", "재고 항목을 찾을 수 없습니다.");
@@ -1840,7 +1840,7 @@ ${ctx.appUrl}` });
     }
     return { site: ctx.db.insert("sites", { id: newId("site"), sort_order: ctx.db.all("sites").length + 1, ...patch }) };
   }
-  var TEMPS3 = ["RT", "4C", "-20C", "-80C", ""];
+  var TEMPS3 = ["RT", "4C", "-20C", "-80C", "-196C", ""];
   function placeSave(ctx, p) {
     requireAdmin(ctx);
     const site = ctx.db.get("sites", s(p.site_id)) || fail("bad_input", "사이트를 고르세요.");

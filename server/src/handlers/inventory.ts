@@ -38,7 +38,7 @@ function canManage(ctx: Ctx, siteId: string) {
   return isAdminish(s) || s.managerSiteIds.includes(siteId) || s.headSiteIds.includes(siteId) || (s.leadTeamIds.length > 0 && ctx.user.work_site_id === siteId);
 }
 
-const TEMPS: Temp[] = ['RT', '4C', '-20C', '-80C', ''];
+const TEMPS: Temp[] = ['RT', '4C', '-20C', '-80C', '-196C', ''];
 export function adjust(ctx: Ctx, p: any) {
   let inv = ctx.db.get('inventory_items', p.id) || fail('not_found', '재고 항목을 찾을 수 없습니다.');
   if (!canManage(ctx, inv.site_id)) fail('forbidden', '이 사이트 재고를 수정할 권한이 없습니다.');

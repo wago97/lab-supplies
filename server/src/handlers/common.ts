@@ -43,7 +43,7 @@ export function stockMap(ctx: Ctx): Record<string, number> {
   return m;
 }
 
-const TEMPS: Temp[] = ['RT', '4C', '-20C', '-80C', ''];
+const TEMPS: Temp[] = ['RT', '4C', '-20C', '-80C', '-196C', ''];
 const str = (v: unknown, max = 300) => String(v ?? '').trim().slice(0, max);
 
 /** 신청자가 입력하는 품목 필드만 골라 검증 */

@@ -79,7 +79,7 @@ function SitePicker({ data }: { data?: Data }) {
 
 type OnOrder = { qty: number; pending: number; ordered: number; expected_on: string; lines: { round_id: string; requester_id: string; vendor_name: string; status: string; quantity: number; expected_on: string }[] };
 const needsOrder = (r: InventoryItem) => r.quantity <= 0 || (r.min_qty !== null && r.quantity <= r.min_qty);
-const TEMP_WORDS: Record<string, string> = { RT: '실온 rt 상온', '4C': '4도 냉장 4c 4℃', '-20C': '-20 영하20 냉동 −20℃', '-80C': '-80 영하80 초저온 deep −80℃', '': '모름 미지정' };
+const TEMP_WORDS: Record<string, string> = { RT: '실온 rt 상온', '4C': '4도 냉장 4c 4℃', '-20C': '-20 영하20 냉동 −20℃', '-80C': '-80 영하80 초저온 deep −80℃', '-196C': '-196 영하196 ln2 질소 탱크 −196℃', '': '모름 미지정' };
 
 function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data; loading: boolean }) {
   const { me, name, siteName } = useSession();

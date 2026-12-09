@@ -15,7 +15,7 @@ export interface Site {
   id: string; name: string; manager_user_id: string; head_user_id: string; ship_label: string; hint: string;
   active: boolean; sort_order: number;
 }
-export type Temp = 'RT' | '4C' | '-20C' | '-80C' | '';
+export type Temp = 'RT' | '4C' | '-20C' | '-80C' | '-196C' | '';
 export interface StoragePlace { id: string; site_id: string; name: string; temp: Temp; sort_order: number }
 export interface Round { id: string; name: string; deadline_at: string; status: 'open' | 'closed' | 'done' }
 
