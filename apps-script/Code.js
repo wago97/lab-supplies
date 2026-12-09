@@ -2140,8 +2140,9 @@ ${ctx.appUrl}` });
       pending: reqs.filter((r) => r.status === "pending"),
       mine: reqs.filter((r) => r.requester_id === ctx.user.id).sort((a, b) => b.requested_at.localeCompare(a.requested_at)),
       stocks: pack(ctx.db.all("ecoli_stocks").filter((s2) => s2.quantity > 0)),
-      cellLogs: pack(ctx.db.all("cell_logs").slice().sort((a, b) => b.created_at.localeCompare(a.created_at))),
-      ecoliLogs: pack(ctx.db.all("ecoli_logs").slice().sort((a, b) => b.created_at.localeCompare(a.created_at))),
+      // 기존 시트 · 엑셀에서 가져온 '이관' 줄은 기록에 보이지 않는다 (보관 현황에는 그대로 있음)
+      cellLogs: pack(ctx.db.all("cell_logs").filter((l) => l.request_id !== "migrated").sort((a, b) => b.created_at.localeCompare(a.created_at))),
+      ecoliLogs: pack(ctx.db.all("ecoli_logs").filter((l) => l.action !== "migrated").sort((a, b) => b.created_at.localeCompare(a.created_at))),
       enrollment: Object.fromEntries(ctx.db.all("users").map((u) => [u.id, u.enrollment])),
       canApprove: admin
     };

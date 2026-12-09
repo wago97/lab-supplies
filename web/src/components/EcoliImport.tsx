@@ -53,7 +53,7 @@ export function EcoliImport() {
         `‘${conv.sheet}’ 탭 · 졸업생 ${conv.stocks.filter((x) => x.migrated_kind === '졸업').length}건 · 재학생 ${conv.stocks.filter((x) => x.migrated_kind === '재학').length}건`,
         [...bySite].map(([id, n]) => `${siteName(id) || '사이트 없음'} ${n}`).join(' · '),
         ...(replace ? [`전에 가져온 ${already.toLocaleString()}건은 지우고 새로 넣습니다.`] : []),
-        'E.coli stock 보관 현황에 바로 나타나고, 기록에는 ‘기존 엑셀 이관’으로 남습니다.',
+        'E.coli stock 보관 현황에 바로 나타납니다. 가져온 줄은 기록 탭에는 나오지 않습니다.',
       ],
       confirmLabel: '가져오기',
       run: () => act('storage.importEcoli', { stocks: conv.stocks, logs: conv.logs, replace }, (r: any) => `E.coli stock ${r.stocks.toLocaleString()}건을 가져왔습니다`).then(() => { setSheets(null); setFile(''); setReplace(false); }),

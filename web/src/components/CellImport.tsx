@@ -59,7 +59,7 @@ export function CellImport() {
         ...conv.stats.map((s) => `${s.sheet}: ${s.lots.toLocaleString()}종 · ${s.vials.toLocaleString()} vial (건너뜀 ${s.skipped}줄)`),
         ...(mapOnly && conv.mapOnly ? [`세부 지도에만 있던 자리 ${conv.mapOnly.toLocaleString()}곳 (이름만)`] : []),
         ...(replace ? [`전에 가져온 ${migratedLots.size.toLocaleString()}종은 지우고 새로 넣습니다.`] : []),
-        '보관 현황 · 박스 지도 · 기록에 바로 나타납니다. 기록에는 ‘기존 시트 이관’으로 남습니다.',
+        '보관 현황 · 박스 지도에 바로 나타납니다. 가져온 줄은 기록 탭에는 나오지 않습니다.',
       ],
       confirmLabel: '가져오기',
       run: () => act('storage.importCells', { lots: conv.lots, vials: conv.vials, logs: conv.logs, replace }, (r: any) => `${r.lots.toLocaleString()}종 · ${r.vials.toLocaleString()} vial을 가져왔습니다`).then(() => { setSheets(null); setFile(''); setReplace(false); }),

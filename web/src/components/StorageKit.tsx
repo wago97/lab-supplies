@@ -17,7 +17,11 @@ export const useStorage = () => useQuery({
   queryFn: async () => {
     // 서버는 큰 목록을 { c, r } 형태로 보낸다 → 원래 모양으로 풀기
     const raw = await api<any>('storageData');
-    return { ...raw, lots: unpack(raw.lots), vials: unpack(raw.vials), stocks: unpack(raw.stocks), cellLogs: unpack(raw.cellLogs), ecoliLogs: unpack(raw.ecoliLogs) } as StorageData;
+    return { ...raw, lots: unpack(raw.lots), vials: unpack(raw.vials), stocks: unpack(raw.stocks),
+      // 이관 줄은 기록에 보이지 않게 (서버가 옛 버전이어도)
+      cellLogs: unpack<CellLog>(raw.cellLogs).filter((l) => l.request_id !== 'migrated'),
+      ecoliLogs: unpack<EcoliLog>(raw.ecoliLogs).filter((l) => l.action !== 'migrated'),
+    } as StorageData;
   },
 });
 
