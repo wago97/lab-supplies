@@ -247,7 +247,9 @@ export function OrderRequest() {
               </div>
             )}
             <label className="field" style={{ maxWidth: 520 }}>
-              <span className="lbl">배송지{kind === 'common' && <span className="muted small" style={{ fontWeight: 400 }}> · 사이트를 고르면 자동 입력</span>}</span>
+              <span className="lbl">배송지{kind === 'common'
+                ? <span className="muted small" style={{ fontWeight: 400 }}> · 사이트를 고르면 자동 입력</span>
+                : <span className="small" style={{ color: '#C0392B', fontWeight: 700, marginLeft: 8 }}>주의: 배송지 확인해 주세요</span>}</span>
               {kind === 'common' ? (
                 <div className="input" style={{ display: 'flex', alignItems: 'center', background: '#FAF8F3' }}>{site?.ship_label}</div>
               ) : (
