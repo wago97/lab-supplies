@@ -55,7 +55,7 @@ export function Login({ onLogin, error }: { onLogin: (token: string, me: MeRespo
           <img src="./logo.svg" alt="" width={44} height={44} style={{ borderRadius: 10, border: '1px solid #E2DDD0' }} />
           <div className="col" style={{ gap: 0 }}>
             <span className="cap">서울대학교 분자병리학실험실</span>
-            <span style={{ fontSize: 22, fontWeight: 700 }}>물품 관리</span>
+            <span style={{ fontSize: 22, fontWeight: 700 }}>물품 관리{MOCK ? ' · 테스트 페이지' : ''}</span>
           </div>
         </div>
         {unregistered ? (
@@ -65,10 +65,13 @@ export function Login({ onLogin, error }: { onLogin: (token: string, me: MeRespo
           </div>
         ) : (
           <>
-            <p className="muted" style={{ margin: 0 }}>연구실에 등록된 구글 계정으로 로그인하세요.</p>
+            {!MOCK && <p className="muted" style={{ margin: 0 }}>연구실에 등록된 구글 계정으로 로그인하세요.</p>}
             {MOCK ? <MockPicker onPick={(id) => doLogin({ devUserId: id })} /> : <div ref={btnRef} style={{ minHeight: 44 }} />}
             {busy && <div className="muted small">확인하는 중…</div>}
             {err && <div className="err" role="alert">{err}</div>}
+            {MOCK
+              ? <a className="small" href="../">← 실제 사이트로 가기</a>
+              : <a className="small muted" href="./test/">처음이면 테스트 페이지에서 먼저 써 보기 →</a>}
           </>
         )}
       </div>
@@ -87,7 +90,21 @@ function MockPicker({ onPick }: { onPick: (id: string) => void }) {
   };
   return (
     <div className="col">
-      <div className="warn">시험 모드입니다. 구글 로그인 대신 사용자를 골라 들어갑니다. 데이터는 이 브라우저에만 저장됩니다.</div>
+      <div className="warn">
+        <b>테스트 페이지입니다.</b> 구글 로그인 대신 아래에서 사람을 골라 그 사람처럼 써 봅니다. 여기서 한 일은 실제 사이트 · 구글 시트에 반영되지 않고 이 브라우저에만 저장되며, 이메일도 나가지 않습니다.
+      </div>
+      <details className="small" style={{ background: '#F7F9FD', border: '1px solid #DCE3F2', borderRadius: 10, padding: '8px 12px' }}>
+        <summary style={{ cursor: 'pointer', fontWeight: 600 }}>이 순서로 해 보세요 (주문 한 바퀴)</summary>
+        <ol style={{ margin: '8px 0 0', paddingLeft: 18, lineHeight: 1.7 }}>
+          <li><b>홍길동</b>(일반사용자): 주문 요청 → 품목 담기 → 승인 요청</li>
+          <li><b>김철수</b>(CGT 팀장): 승인함 → 수량 고쳐 승인 또는 수정 요청</li>
+          <li><b>강영임</b>(행정담당자): 최종 주문장 → 견적 넣기 → 업체 확정 → 주문 처리</li>
+          <li><b>이윤주</b>(에이비온 공용물품 관리자): 입고 → 물품 수령 → 재고에서 −, 거의 떨어짐, 주문 담기</li>
+          <li><b>홍길동</b>: 홈에서 진행 상황 · 알림 확인, Cell 보관 · E.coli stock 신청</li>
+          <li><b>최관리</b>(사이트 관리자): 보관 신청 승인, 설정 · 사용자 · 역할</li>
+        </ol>
+        <div className="muted" style={{ marginTop: 6 }}>위쪽 노란 띠의 ‘다른 사용자로 바꾸기’로 사람을 바꾸고, ‘시험 데이터 처음으로’로 언제든 처음 상태로 돌아갈 수 있습니다.</div>
+      </details>
       {users.map((u) => (
         <button key={u.id} className="btn outline" style={{ justifyContent: 'space-between' }} onClick={() => onPick(u.id)}>
           <span>{u.name}</span>

@@ -106,3 +106,7 @@ npm run build        # 웹 빌드 (VITE_API_URL, VITE_GOOGLE_CLIENT_ID 필요)
 
 구조: `server/src`(규칙 · API, 시트와 무관) → `server/gas`(시트 저장소 · Apps Script 진입점) → `apps-script/Code.js`(빌드 결과). `web/src`는 React 화면이고, mock 모드에서는 같은 `server/src` 코드를 브라우저 메모리에서 실행합니다.
 1단계 범위가 아닌 것: 보관 관리(Cell · E.coli stock), 엑셀 이관 스크립트.
+
+## 테스트 페이지
+
+`https://<계정>.github.io/lab-supplies/test/` — 같은 화면을 **시험 모드**로 띄운 페이지입니다. 구글 로그인 대신 예시 사용자(일반사용자 · 팀장 · 공용물품 관리자 · 행정담당자 · 사이트 관리자)를 골라 그 사람처럼 써 볼 수 있고, 데이터는 그 브라우저에만 저장됩니다(실제 시트 · 이메일과 무관). 위쪽 노란 띠에서 사용자를 바꾸거나 시험 데이터를 처음으로 되돌립니다. main에 push하면 실제 사이트와 함께 배포됩니다(`npm run build:test`).

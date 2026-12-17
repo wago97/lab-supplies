@@ -8,6 +8,7 @@
     "dev:mock": "VITE_API_MODE=mock vite --config web/vite.config.ts",
     "build": "vite build --config web/vite.config.ts",
     "build:mock": "VITE_API_MODE=mock vite build --config web/vite.config.ts",
+    "build:test": "VITE_API_MODE=mock OUT_DIR=dist/test vite build --config web/vite.config.ts",
     "build:gas": "node scripts/build-gas.mjs",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit"

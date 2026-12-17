@@ -3,7 +3,8 @@ import type { ApiResponse } from '../../../server/src/router';
 
 export const MOCK = import.meta.env.VITE_API_MODE === 'mock';
 const API_URL = import.meta.env.VITE_API_URL as string | undefined;
-const TOKEN_KEY = 'ls_token';
+// 테스트 페이지(/test/)와 실제 사이트는 같은 주소(github.io)를 써서 저장소가 겹치므로 로그인 키를 나눈다
+const TOKEN_KEY = MOCK ? 'ls_test_token' : 'ls_token';
 
 export class ApiError extends Error {
   constructor(public code: string, message: string) {

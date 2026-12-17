@@ -29,6 +29,8 @@ jobs:
         env:
           VITE_API_URL: ${{ vars.VITE_API_URL }}
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
+      # 테스트 페이지: 같은 화면을 시험 모드(데이터는 브라우저 안에만)로 /test/ 에
+      - run: npm run build:test
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

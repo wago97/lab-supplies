@@ -82,6 +82,15 @@ export function AppShell() {
           <button className="hdr-btn" onClick={logout}>로그아웃</button>
         </span>
       </header>
+      {MOCK && (
+        <div className="row" style={{ background: '#FFF4DF', borderBottom: '1px solid #F0D7A6', color: '#5C3A00', padding: '8px 24px', gap: 12, fontSize: 14 }}>
+          <b>테스트 페이지</b>
+          <span>지금 <b>{me.user.name}</b>({roleLabel(me) || '일반사용자'})(으)로 써 보는 중입니다. 여기서 한 일은 실제 사이트 · 구글 시트에 반영되지 않고 이 브라우저에만 저장됩니다. 이메일도 나가지 않습니다.</span>
+          <div className="grow" />
+          <button className="btn outline sm" onClick={logout}>다른 사용자로 바꾸기</button>
+          <button className="btn ghost sm" onClick={() => { if (confirm('시험 데이터를 처음 상태로 되돌릴까요? 지금까지 테스트한 내용이 지워집니다.')) import('../api/mock').then((m) => { m.resetMock(); logout(); location.reload(); }); }}>시험 데이터 처음으로</button>
+        </div>
+      )}
       <div className="layout">
         <nav className="nav" aria-label="주 메뉴">
           <div className="sec">주문 · 재고</div>
