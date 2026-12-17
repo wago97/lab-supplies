@@ -418,14 +418,9 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
             }),
           };
         });
-        // 업체 이름이 같은 열에 맞추고, 없으면 다음 번호의 새 열로
-        const norm = (v: string) => v.replace(/\s/g, '').toLowerCase();
-        let next = Math.max(0, ...colNos.filter((n) => colName(n))) + 1;
+        // 견적서에 적힌 업체 순서대로 1열, 2열, 3열 … (열 이름도 파일의 업체 이름으로 맞춘다)
         const map: Record<number, number> = {};
-        gs.forEach((g, gi) => {
-          const hit = colNos.find((n) => colName(n) && norm(colName(n)) === norm(g.vendor));
-          map[gi] = hit ?? next++;
-        });
+        gs.forEach((_g, gi) => { map[gi] = Math.min(12, gi + 1); });
         setGroups(gs);
         setGcol(map);
         setFile({ name: f.name, vendor: '', rows: [] });
@@ -505,14 +500,21 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
         };
         const used = Object.values(gcol);
         const dup = used.some((v, i) => used.indexOf(v) !== i);
+        const normV = (v: string) => v.replace(/\s/g, '').toLowerCase();
+        // 그 열에 다른 업체가 있으면 먼저 비우고 넣는다 (값이 섞이지 않게)
+        const replaces = (gi: number) => { const c = gcol[gi]; return !!colName(c) && normV(colName(c)) !== normV(groups[gi].vendor); };
         const applyAll = () => confirm({
           title: `업체 ${groups.length}곳의 견적을 한꺼번에 넣을까요?`,
-          lines: groups.map((g, gi) => `${g.vendor} → ${gcol[gi]}열${colName(gcol[gi]) ? ` (${colName(gcol[gi])})` : ' (새 열)'} · ${g.rows.filter(ok).length}줄`),
+          lines: [
+            ...groups.map((g, gi) => `${gcol[gi]}열 ← ${g.vendor} · ${g.rows.filter(ok).length}줄${replaces(gi) ? ` (지금 ${colName(gcol[gi])} 열 → 값을 지우고 ${g.vendor}(으)로 바꿈)` : !colName(gcol[gi]) ? ' (새 열)' : ''}`),
+            ...(groups.some((_g, gi) => replaces(gi)) ? ['이름이 바뀌는 열은 이 차수에서 아직 주문하지 않은 품목의 기존 단가를 먼저 지웁니다.'] : []),
+          ],
           run: async () => {
             let n = 0;
             for (const [gi, g] of groups.entries()) {
               const c = gcol[gi];
-              const r: any = await act('final.importQuotes', { roundId, column_no: c, vendor_name: colName(c) ? '' : g.vendor, file: file!.name, rows: g.rows.filter(ok).map((x) => ({ item_no: x.item_no, unit_price: x.price, note: x.note })) });
+              if (replaces(gi)) await act('final.clearColumn', { roundId, column_no: c });
+              const r: any = await act('final.importQuotes', { roundId, column_no: c, vendor_name: g.vendor, file: file!.name, rows: g.rows.filter(ok).map((x) => ({ item_no: x.item_no, unit_price: x.price, note: x.note })) });
               n += r.applied;
             }
             onDone(`${file!.name}에서 업체 ${groups.length}곳 · ${n}칸을 넣었습니다. 칸마다 ‘견적 수정’으로 고칠 수 있습니다.`);
@@ -520,7 +522,7 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
         });
         return (
           <>
-            <div className="row"><span className="step">2</span><b>업체별로 넣을 열</b><span className="small muted">한 파일에 업체 {groups.length}곳이 나란히 있습니다. 업체 이름이 같은 열을 골라 두었고, 없는 업체는 새 열로 만듭니다</span></div>
+            <div className="row"><span className="step">2</span><b>업체별로 넣을 열</b><span className="small muted">한 파일에 업체 {groups.length}곳이 나란히 있습니다. 파일에 적힌 순서대로 1열부터 넣고, 열 이름도 그 업체 이름으로 맞춥니다</span></div>
             <div style={{ border: '1px solid #ECE8DE', borderRadius: 12, overflow: 'auto' }}>
               <table className="tbl" style={{ minWidth: 720 }}>
                 <thead><tr><th>파일의 업체</th><th>넣을 열</th><th className="right">넣을 줄</th><th>단가 (품목 번호 순)</th></tr></thead>
@@ -529,7 +531,7 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
                     <td className="bold">{g.vendor}</td>
                     <td>
                       <select className="select sm" style={{ width: 'auto' }} value={gcol[gi]} onChange={(e) => setGcol({ ...gcol, [gi]: Number(e.target.value) })}>
-                        {Array.from({ length: Math.min(12, Math.max(0, ...colNos.filter((c) => colName(c))) + groups.length) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}열 · {colName(n) || '새 열(이 업체 이름으로)'}</option>)}
+                        {Array.from({ length: Math.min(12, Math.max(0, ...colNos.filter((c) => colName(c))) + groups.length) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}열 · {!colName(n) ? `새 열 (${g.vendor})` : normV(colName(n)) === normV(g.vendor) ? colName(n) : `${colName(n)} → ${g.vendor}(으)로 바꿈`}</option>)}
                       </select>
                     </td>
                     <td className="num">{g.rows.filter(ok).length} / {g.rows.length}{reasons(g) && <div className="small" style={{ color: '#9E1F17', fontWeight: 600, textAlign: 'left', whiteSpace: 'normal', minWidth: 160 }}>빠짐: {reasons(g)}</div>}</td>
