@@ -368,6 +368,10 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
   const [file, setFile] = useState<{ name: string; vendor: string; rows: { item_no: string; price: number | null; note: string; name: string; qty: number | '' }[] } | null>(null);
   const [col, setCol] = useState<number | null>(null);
   const [err, setErr] = useState('');
+  // 새 업체 열: 지금 열 다음 번호로 만들고, 반영할 때 업체명을 붙인다
+  const nextCol = Math.max(0, ...colNos) + 1;
+  const [newName, setNewName] = useState('');
+  const isNew = col !== null && !colNos.includes(col);
   const inputRef = useRef<HTMLInputElement>(null);
   const read = async (f: File) => {
     setErr('');
@@ -391,6 +395,7 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
       setFile({ name: f.name, vendor, rows });
       const same = colNos.find((n) => vendor && colName(n) === vendor);
       setCol(same ?? null);
+      setNewName(vendor);
     } catch (e: any) {
       setErr(e.message || '파일을 읽지 못했습니다.');
     }
@@ -410,12 +415,12 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
   });
   const applyN = preview.filter((p) => p.apply).length;
   const sameN = preview.filter((p) => p.tone === 'same').length;
-  const vendorName = col ? colName(col) || file?.vendor || '' : '';
+  const vendorName = col ? (isNew ? newName.trim() : colName(col) || file?.vendor || '') : '';
   const apply = () =>
     confirm({
       title: `${applyN}줄을 반영할까요?`,
       lines: [`${file!.name} → ${col}열 · ${vendorName || `업체 ${col}`}`, `새로 넣음 ${preview.filter((p) => p.tone === 'new').length}줄 · 덮어씀 ${preview.filter((p) => p.tone === 'over').length}줄 · 건너뜀 ${preview.length - applyN - sameN}줄`, '반영 뒤에도 칸마다 ‘견적 수정’으로 고칠 수 있습니다.'],
-      run: () => act('final.importQuotes', { roundId, column_no: col, vendor_name: colName(col!) ? '' : file!.vendor, file: file!.name, rows: preview.filter((p) => p.apply).map((p) => ({ item_no: p.item_no, unit_price: p.price, note: p.note })) }, '견적서를 반영했습니다')
+      run: () => act('final.importQuotes', { roundId, column_no: col, vendor_name: isNew ? newName.trim() : colName(col!) ? '' : file!.vendor, file: file!.name, rows: preview.filter((p) => p.apply).map((p) => ({ item_no: p.item_no, unit_price: p.price, note: p.note })) }, '견적서를 반영했습니다')
         .then((r: any) => onDone(`${file!.name}에서 ${r.applied}줄을 ‘${vendorName || `${col}열`}’ 열에 반영했습니다. 반영한 칸은 ‘견적 수정’으로 고칠 수 있습니다.`)),
     });
   return (
@@ -437,7 +442,19 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
       {file && (
         <>
           <div className="row"><span className="step">2</span><b>넣을 업체 열</b><span className="small muted">파일의 업체명과 같은 열을 먼저 골라 둡니다</span></div>
-          <div className="pills">{colNos.map((n) => <button key={n} className="pill" aria-pressed={col === n} onClick={() => setCol(n)}>{n}열 · {colName(n) || (n === colNos.length && file.vendor ? `${file.vendor} (새 열)` : '이름 없음')}</button>)}</div>
+          <div className="pills">
+            {colNos.map((n) => <button key={n} className="pill" aria-pressed={col === n} onClick={() => setCol(n)}>{n}열 · {colName(n) || (n === colNos.length && file.vendor ? `${file.vendor} (새 열)` : '이름 없음')}</button>)}
+            {nextCol <= 12 && (
+              <button className="pill" aria-pressed={isNew} style={isNew ? undefined : { borderStyle: 'dashed', color: '#001871' }} onClick={() => setCol(nextCol)}>+ 새 업체 열 ({nextCol}열)</button>
+            )}
+          </div>
+          {isNew && (
+            <div className="row" style={{ gap: 8 }}>
+              <span className="small bold">{col}열 업체명</span>
+              <input className="input sm" style={{ width: 240 }} list="vendor-names" autoFocus placeholder="예: 셀라티스" value={newName} onChange={(e) => setNewName(e.target.value)} />
+              <span className="small muted">반영하면 최종 주문장에 {col}열이 이 이름으로 생깁니다</span>
+            </div>
+          )}
           {col && (
             <div style={{ border: '1px solid #ECE8DE', borderRadius: 12, overflow: 'auto' }}>
               <table className="tbl" style={{ minWidth: 820 }}>
@@ -453,7 +470,7 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
           )}
           <div className="row between">
             <span className="small">{col ? `파일 ${preview.length}줄 중 ${applyN}줄 반영 · ${sameN}줄 같은 값 · ${preview.length - applyN - sameN}줄 건너뜀` : '넣을 업체 열을 고르세요.'} <span className="muted">반영 뒤에도 칸마다 ‘견적 수정’으로 고칠 수 있습니다</span></span>
-            <button className="btn primary" disabled={!col || !applyN} onClick={apply}>{applyN}줄 반영하기</button>
+            <button className="btn primary" disabled={!col || !applyN || (isNew && !newName.trim())} title={isNew && !newName.trim() ? '새 업체 열의 업체명을 적어 주세요' : ''} onClick={apply}>{applyN}줄 반영하기</button>
           </div>
         </>
       )}
