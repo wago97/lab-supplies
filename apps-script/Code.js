@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-09
+// 물품 관리 API · 2026-12-17
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -1202,6 +1202,24 @@ ${ctx.appUrl}` });
       ctx.db.insert("vendor_names", { id: newId("ven"), name, prefill_next_round: false, active: true });
     for (const it of ctx.db.all("order_items")) if (it.round_id === roundId && it.vendor_col === colNo && it.status !== "ordered" && it.status !== "received") patchItem(ctx, it.id, { vendor_name: name });
     return { column: col };
+  }
+  function clearColumn(ctx, p) {
+    var _a;
+    requireAdmin(ctx);
+    const roundId = String((_a = p.roundId) != null ? _a : "");
+    const colNo = num(p.column_no);
+    if (colNo === null || colNo < 1 || colNo > 12) fail("bad_input", "업체 열 번호가 올바르지 않습니다.");
+    const items = ctx.db.all("order_items").filter((i) => i.round_id === roundId && i.status !== "ordered" && i.status !== "received");
+    const ids = new Set(items.map((i) => i.id));
+    const gone = ctx.db.removeWhere("quotes", (q) => ids.has(q.item_id) && q.column_no === colNo);
+    for (const it of items) {
+      const cur = ctx.db.get("order_items", it.id);
+      if (cur.vendor_col === colNo) reselect(ctx, patchItem(ctx, cur.id, { vendor_col: null, vendor_manual: false, vendor_name: "", unit_price: null, amount: null }));
+    }
+    const col = ctx.db.all("round_vendor_columns").find((c) => c.round_id === roundId && c.column_no === colNo);
+    if (col) ctx.db.update("round_vendor_columns", col.id, { vendor_name: "" });
+    audit(ctx, "round", roundId, "column_clear", String(colNo), `${gone}칸`);
+    return { cleared: gone };
   }
   function parseLeadDays(v) {
     if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
@@ -2901,6 +2919,7 @@ ${ctx.appUrl}` });
     "final.return": W(returnItems),
     "final.order": W(order),
     "final.assignNumbers": W(assignNumbers),
+    "final.clearColumn": W(clearColumn),
     "final.importQuotes": W(importQuotes),
     roundSummary: R(roundSummary),
     receivingList: R(list2),

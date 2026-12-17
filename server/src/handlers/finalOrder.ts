@@ -45,6 +45,25 @@ export function setColumn(ctx: Ctx, p: any) {
 }
 
 /** 납기 글에서 일수 읽기: "3", "3일", "7 days" → 숫자, 아니면 null */
+/** 업체 열 비우기: 이 차수에서 아직 주문하지 않은 품목의 그 열 견적을 지우고(확정돼 있었으면 남은 최저가로), 업체명도 지운다 */
+export function clearColumn(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const roundId = String(p.roundId ?? '');
+  const colNo = num(p.column_no);
+  if (colNo === null || colNo < 1 || colNo > 12) fail('bad_input', '업체 열 번호가 올바르지 않습니다.');
+  const items = ctx.db.all('order_items').filter((i) => i.round_id === roundId && i.status !== 'ordered' && i.status !== 'received');
+  const ids = new Set(items.map((i) => i.id));
+  const gone = ctx.db.removeWhere('quotes', (q) => ids.has(q.item_id) && q.column_no === colNo);
+  for (const it of items) {
+    const cur = ctx.db.get('order_items', it.id)!;
+    if (cur.vendor_col === colNo) reselect(ctx, patchItem(ctx, cur.id, { vendor_col: null, vendor_manual: false, vendor_name: '', unit_price: null, amount: null }));
+  }
+  const col = ctx.db.all('round_vendor_columns').find((c) => c.round_id === roundId && c.column_no === colNo);
+  if (col) ctx.db.update('round_vendor_columns', col.id, { vendor_name: '' });
+  audit(ctx, 'round', roundId, 'column_clear', String(colNo), `${gone}칸`);
+  return { cleared: gone };
+}
+
 export function parseLeadDays(v: unknown): number | null {
   if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
   const m = /^\s*(\d{1,3})\s*(일|days?|d)?\s*$/i.exec(String(v ?? ''));

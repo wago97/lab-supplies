@@ -290,3 +290,24 @@ describe('사이트 재고 list 가져오기', () => {
     expect([p.quantity, p.location2, env.db.get('storage_places', p.storage_place_id)!.name]).toEqual([3, '5-8', '20동 4도 오른쪽 챔버']);
   });
 });
+
+describe('업체 열 비우기', () => {
+  it('그 열의 견적을 지우고, 그 열로 확정된 품목은 남은 최저가로', () => {
+    const env = makeEnv();
+    const { as } = env;
+    const m = as('u_member');
+    const a = m('cart.add', ITEM).items[0];
+    m('order.submit', {});
+    as('u_lead')('approval.approve', { lines: [{ id: a.id }] });
+    const off = as('u_officer');
+    off('final.setColumn', { roundId: 'r1', column_no: 1, vendor_name: 'A' });
+    off('final.setColumn', { roundId: 'r1', column_no: 2, vendor_name: 'B' });
+    off('final.setQuote', { itemId: a.id, column_no: 1, unit_price: 100 });
+    off('final.setQuote', { itemId: a.id, column_no: 2, unit_price: 120 });
+    expect(env.db.get('order_items', a.id)!.vendor_name).toBe('A');
+    expect(off('final.clearColumn', { roundId: 'r1', column_no: 1 })).toMatchObject({ cleared: 1 });
+    const it = env.db.get('order_items', a.id)!;
+    expect([it.vendor_col, it.vendor_name, it.unit_price]).toEqual([2, 'B', 120]);
+    expect(env.db.all('round_vendor_columns').find((c) => c.column_no === 1)!.vendor_name).toBe('');
+  });
+});

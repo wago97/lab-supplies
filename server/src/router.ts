@@ -71,6 +71,7 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   'final.return': W(finalOrder.returnItems),
   'final.order': W(finalOrder.order),
   'final.assignNumbers': W(finalOrder.assignNumbers),
+  'final.clearColumn': W(finalOrder.clearColumn),
   'final.importQuotes': W(finalOrder.importQuotes),
   roundSummary: R(extras.roundSummary),
   receivingList: R(receiving.list),

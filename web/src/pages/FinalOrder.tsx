@@ -207,7 +207,17 @@ export function FinalOrder() {
                 <th>품목</th>
                 <th className="right">수량</th>
                 {colNos.map((n) => (
-                  <th key={n} className="qcell"><BlurInput label={`업체 ${n} 이름`} value={colName(n)} placeholder="업체명 입력" list="vendor-names" width={134} onSave={(v) => act('final.setColumn', { roundId, column_no: n, vendor_name: v })} /></th>
+                  <th key={n} className="qcell">
+                    <BlurInput label={`업체 ${n} 이름`} value={colName(n)} placeholder="업체명 입력" list="vendor-names" width={134} onSave={(v) => act('final.setColumn', { roundId, column_no: n, vendor_name: v })} />
+                    {(colName(n) || quotes.some((q) => q.column_no === n && q.unit_price !== null)) && (
+                      <button className="link-btn small" style={{ display: 'block', marginTop: 4, fontWeight: 400, color: '#9E1F17' }} onClick={() => confirm({
+                        title: `${n}열${colName(n) ? ` · ${colName(n)}` : ''}을(를) 비울까요?`,
+                        lines: ['이 차수에서 아직 주문하지 않은 품목의 이 열 단가 · 메모를 모두 지우고 업체명도 지웁니다.', '이 열로 확정돼 있던 품목은 남은 견적 중 최저가로 다시 확정됩니다.'],
+                        irreversible: true,
+                        run: () => act('final.clearColumn', { roundId, column_no: n }, (r: any) => `${n}열을 비웠습니다 (${r.cleared}칸)`),
+                      })}>열 비우기</button>
+                    )}
+                  </th>
                 ))}
                 <th>확정 업체 · 금액</th>
                 <th>상태 · 처리</th>
@@ -366,6 +376,10 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
   const act = useAct();
   const confirm = useConfirm();
   const [file, setFile] = useState<{ name: string; vendor: string; rows: { item_no: string; price: number | null; note: string; name: string; qty: number | '' }[] } | null>(null);
+  // 여러 업체를 한 파일에 나란히 적은 견적서 (단가 열이 여럿)
+  type Group = { vendor: string; rows: { item_no: string; price: number | null; note: string }[] };
+  const [groups, setGroups] = useState<Group[] | null>(null);
+  const [gcol, setGcol] = useState<Record<number, number>>({});
   const [col, setCol] = useState<number | null>(null);
   const [err, setErr] = useState('');
   // 새 업체 열: 지금 열 다음 번호로 만들고, 반영할 때 업체명을 붙인다
@@ -386,6 +400,38 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
       const ix = (...names: string[]) => head.findIndex((h) => names.some((n) => h.startsWith(n)));
       const iNo = ix('품목번호'), iPrice = ix('단가'), iLead = ix('납기'), iNote = ix('비고'), iName = ix('Productname', '품목'), iQty = ix('수량');
       const vendor = String(ws['B5']?.v ?? '').trim();
+      const priceIdx = head.map((h, i) => (h.startsWith('단가') ? i : -1)).filter((i) => i >= 0);
+      if (priceIdx.length > 1) {
+        // 업체 이름은 머리글 바로 윗줄(같은 열 또는 그 묶음 안)에서 찾는다
+        const up = aoa[hi - 1] || [];
+        const gs: Group[] = priceIdx.map((pi, gi) => {
+          const end = priceIdx[gi + 1] ?? head.length;
+          let name = '';
+          for (let j = pi; j < end && !name; j++) name = String(up[j] ?? '').trim();
+          for (let j = pi - 1; j > (priceIdx[gi - 1] ?? -1) && !name; j--) name = String(up[j] ?? '').trim();
+          const li = head.findIndex((h, j) => j > pi && j < end && h.startsWith('납기'));
+          return {
+            vendor: name || `업체 ${gi + 1}`,
+            rows: aoa.slice(hi + 1).filter((r) => String(r[iNo] ?? '').trim()).map((r) => {
+              const p = String(r[pi] ?? '').replace(/[,\s원₩]/g, '');
+              return { item_no: String(r[iNo]).trim(), price: p && Number.isFinite(Number(p)) ? Number(p) : null, note: li >= 0 ? String(r[li] ?? '').trim() : '' };
+            }),
+          };
+        });
+        // 업체 이름이 같은 열에 맞추고, 없으면 다음 번호의 새 열로
+        const norm = (v: string) => v.replace(/\s/g, '').toLowerCase();
+        let next = Math.max(0, ...colNos.filter((n) => colName(n))) + 1;
+        const map: Record<number, number> = {};
+        gs.forEach((g, gi) => {
+          const hit = colNos.find((n) => colName(n) && norm(colName(n)) === norm(g.vendor));
+          map[gi] = hit ?? next++;
+        });
+        setGroups(gs);
+        setGcol(map);
+        setFile({ name: f.name, vendor: '', rows: [] });
+        return;
+      }
+      setGroups(null);
       const rows = aoa.slice(hi + 1).filter((r) => String(r[iNo] ?? '').trim()).map((r) => {
         const p = String(r[iPrice] ?? '').replace(/[,\s원₩]/g, '');
         const lead = iLead >= 0 ? String(r[iLead] ?? '').trim() : '';
@@ -433,13 +479,58 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
       <div className="dashed row" style={{ padding: '14px 16px' }}>
         <input ref={inputRef} type="file" accept=".xlsx,.xls" style={{ display: 'none' }} onChange={(e) => e.target.files?.[0] && read(e.target.files[0])} />
         {file ? (
-          <><span style={{ color: '#145C36' }}><Icon name="list" /></span><span className="col" style={{ gap: 0 }}><b className="mono">{file.name}</b><span className="small muted">파일에 적힌 업체명: {file.vendor || '(없음)'} · {file.rows.length}줄</span></span><div className="grow" /><button className="btn outline sm" onClick={() => inputRef.current?.click()}>다른 파일 고르기</button></>
+          <><span style={{ color: '#145C36' }}><Icon name="list" /></span><span className="col" style={{ gap: 0 }}><b className="mono">{file.name}</b><span className="small muted">{groups ? `업체 ${groups.length}곳이 나란히 있는 견적서 · ${groups.map((g) => g.vendor).join(', ')}` : `파일에 적힌 업체명: ${file.vendor || '(없음)'} · ${file.rows.length}줄`}</span></span><div className="grow" /><button className="btn outline sm" onClick={() => inputRef.current?.click()}>다른 파일 고르기</button></>
         ) : (
           <><span className="muted small">업체가 보낸 견적서(.xlsx)를 고르세요.</span><div className="grow" /><button className="btn primary sm" onClick={() => inputRef.current?.click()}><Icon name="upload" />파일 고르기</button></>
         )}
       </div>
       {err && <div className="err">{err}</div>}
-      {file && (
+      {file && groups && (() => {
+        const byNo = new Map(items.map((i) => [i.item_no, i]));
+        const ok = (r: Group['rows'][number]) => { const it = byNo.get(r.item_no); return !!it && r.price !== null && (it.status === 'quote_wait' || it.status === 'quoting'); };
+        const used = Object.values(gcol);
+        const dup = used.some((v, i) => used.indexOf(v) !== i);
+        const applyAll = () => confirm({
+          title: `업체 ${groups.length}곳의 견적을 한꺼번에 넣을까요?`,
+          lines: groups.map((g, gi) => `${g.vendor} → ${gcol[gi]}열${colName(gcol[gi]) ? ` (${colName(gcol[gi])})` : ' (새 열)'} · ${g.rows.filter(ok).length}줄`),
+          run: async () => {
+            let n = 0;
+            for (const [gi, g] of groups.entries()) {
+              const c = gcol[gi];
+              const r: any = await act('final.importQuotes', { roundId, column_no: c, vendor_name: colName(c) ? '' : g.vendor, file: file!.name, rows: g.rows.filter(ok).map((x) => ({ item_no: x.item_no, unit_price: x.price, note: x.note })) });
+              n += r.applied;
+            }
+            onDone(`${file!.name}에서 업체 ${groups.length}곳 · ${n}칸을 넣었습니다. 칸마다 ‘견적 수정’으로 고칠 수 있습니다.`);
+          },
+        });
+        return (
+          <>
+            <div className="row"><span className="step">2</span><b>업체별로 넣을 열</b><span className="small muted">한 파일에 업체 {groups.length}곳이 나란히 있습니다. 업체 이름이 같은 열을 골라 두었고, 없는 업체는 새 열로 만듭니다</span></div>
+            <div style={{ border: '1px solid #ECE8DE', borderRadius: 12, overflow: 'auto' }}>
+              <table className="tbl" style={{ minWidth: 720 }}>
+                <thead><tr><th>파일의 업체</th><th>넣을 열</th><th className="right">넣을 줄</th><th>단가 (품목 번호 순)</th></tr></thead>
+                <tbody>{groups.map((g, gi) => (
+                  <tr key={gi}>
+                    <td className="bold">{g.vendor}</td>
+                    <td>
+                      <select className="select sm" style={{ width: 'auto' }} value={gcol[gi]} onChange={(e) => setGcol({ ...gcol, [gi]: Number(e.target.value) })}>
+                        {Array.from({ length: Math.min(12, Math.max(0, ...colNos.filter((c) => colName(c))) + groups.length) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}열 · {colName(n) || '새 열(이 업체 이름으로)'}</option>)}
+                      </select>
+                    </td>
+                    <td className="num">{g.rows.filter(ok).length} / {g.rows.length}</td>
+                    <td className="small mono">{g.rows.slice(0, 4).map((x) => `${x.item_no} ${x.price !== null ? won(x.price) : '—'}`).join(' · ')}{g.rows.length > 4 ? ' …' : ''}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <div className="row between">
+              <span className="small">{dup ? <b style={{ color: '#9E1F17' }}>두 업체가 같은 열을 고르고 있습니다. 열을 다르게 골라 주세요.</b> : <span className="muted">이미 값이 있는 칸은 파일 값으로 덮어씁니다. 주문 처리한 품목 · 돌려보낸 품목 · 단가가 빈 칸은 건너뜁니다</span>}</span>
+              <button className="btn primary" disabled={dup || !groups.some((g) => g.rows.some(ok))} onClick={applyAll}>업체 {groups.length}곳 한꺼번에 넣기</button>
+            </div>
+          </>
+        );
+      })()}
+      {file && !groups && (
         <>
           <div className="row"><span className="step">2</span><b>넣을 업체 열</b><span className="small muted">파일의 업체명과 같은 열을 먼저 골라 둡니다</span></div>
           <div className="pills">
