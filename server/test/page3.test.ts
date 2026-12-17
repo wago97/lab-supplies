@@ -311,3 +311,16 @@ describe('업체 열 비우기', () => {
     expect(env.db.all('round_vendor_columns').find((c) => c.column_no === 1)!.vendor_name).toBe('');
   });
 });
+
+import { parseLeadDays, expectedOf } from '../src/handlers/finalOrder';
+describe('납기 글 읽기', () => {
+  it('흔한 표기를 일 수로', () => {
+    const cases: [string, number | null][] = [['한달', 31], ['한 달', 31], ['2달', 62], ['1개월', 31], ['두달', 62], ['1주', 7], ['1주 내', 7], ['2-3주', 21], ['4~6주', 42], ['일주일', 7],
+      ['3-5일', 5], ['30', 30], ['10일', 10], ['재고유', 3], ['국내재고有', 3], ['재고-유', 3], ['주문불가', null], ['', null], ['1주 · 재고 3', 7], ['3-4주소요예정', 28]];
+    for (const [t, d] of cases) expect([t, parseLeadDays(t)]).toEqual([t, d]);
+  });
+  it('예상 입고일 = 주문일 + 납기', () => {
+    expect(expectedOf({ expected_on: '', ordered_at: '2026-12-17T10:00:00+09:00', lead_time: '한달' })).toBe('2027-01-17');
+    expect(expectedOf({ expected_on: '2027-01-02', ordered_at: '2026-12-17', lead_time: '한달' })).toBe('2027-01-02');
+  });
+});

@@ -1,4 +1,5 @@
 // Page 3 편의 기능: 할 일 · 메뉴 배지, 통합 검색, 차수 요약, 승인 대리, 사유 빠른 문구, 엑셀 받기 기록
+import { expectedOf } from './finalOrder';
 import type { Ctx } from '../ctx';
 import type { ApprovalDelegate, OrderItem, ReasonScope } from '../types';
 import { fail, kstDate, kstIso, newId } from '../util';
@@ -26,14 +27,15 @@ export function onOrderMap(items: OrderItem[]) {
     const e = (m[k] ||= { qty: 0, pending: 0, ordered: 0, expected_on: '', lines: [] });
     const left = it.quantity - (it.received_qty || 0);
     e.qty += left;
-    if (it.status === 'ordered') { e.ordered += left; if (it.expected_on && (!e.expected_on || it.expected_on < e.expected_on)) e.expected_on = it.expected_on; }
+    const exp = expectedOf(it);
+    if (it.status === 'ordered') { e.ordered += left; if (exp && (!e.expected_on || exp < e.expected_on)) e.expected_on = exp; }
     else e.pending += left;
-    e.lines.push({ round_id: it.round_id, requester_id: it.requester_id, vendor_name: it.vendor_name, status: it.status, quantity: left, expected_on: it.expected_on });
+    e.lines.push({ round_id: it.round_id, requester_id: it.requester_id, vendor_name: it.vendor_name, status: it.status, quantity: left, expected_on: expectedOf(it) });
   }
   return m;
 }
 
-export const isDelayed = (it: OrderItem, today: string) => it.status === 'ordered' && !!it.expected_on && it.expected_on < today;
+export const isDelayed = (it: OrderItem, today: string) => it.status === 'ordered' && !!expectedOf(it) && expectedOf(it) < today;
 
 /** 홈 '할 일' 카드와 메뉴 배지 (같은 숫자) */
 export function todo(ctx: Ctx) {

@@ -1223,8 +1223,33 @@ ${ctx.appUrl}` });
   }
   function parseLeadDays(v) {
     if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
-    const m = /^\s*(\d{1,3})\s*(일|days?|d)?\s*$/i.exec(String(v != null ? v : ""));
-    return m ? Number(m[1]) : null;
+    const t = String(v != null ? v : "").toLowerCase().replace(/\s+/g, "");
+    if (!t) return null;
+    const KO = { 한: 1, 하: 1, 두: 2, 세: 3, 석: 3, 네: 4, 넉: 4, 다섯: 5, 여섯: 6 };
+    const n = (x) => {
+      var _a;
+      return /^\d+$/.test(x) ? Number(x) : (_a = KO[x]) != null ? _a : NaN;
+    };
+    const num2 = "(\\d{1,3}|한|하|두|세|석|네|넉|다섯|여섯)";
+    const range = `${num2}(?:[-~∼]${num2})?`;
+    let m = new RegExp(`${range}(?:개월|달|months?)`).exec(t);
+    if (m) return n(m[2] || m[1]) * 31;
+    m = new RegExp(`${range}(?:주일?|weeks?|wks?)`).exec(t);
+    if (m) return n(m[2] || m[1]) * 7;
+    if (/일주일/.test(t)) return 7;
+    m = new RegExp(`${range}(?:영업일|일|days?|d)(?![a-z])`).exec(t);
+    if (m) return n(m[2] || m[1]);
+    if (/^\d{1,3}$/.test(t)) return Number(t);
+    if (/주문불가|판매불가|단종|품절/.test(t)) return null;
+    if (/재고(유|有|있|-유|o)|국내재고|instock|당일|익일/.test(t)) return /익일/.test(t) ? 1 : 3;
+    return null;
+  }
+  function expectedOf(it) {
+    if (it.expected_on) return it.expected_on;
+    const d = parseLeadDays(it.lead_time);
+    if (d === null || !it.ordered_at) return "";
+    const base = (/* @__PURE__ */ new Date(`${it.ordered_at.slice(0, 10)}T00:00:00+09:00`)).getTime();
+    return new Date(base + d * 864e5 + 9 * 36e5).toISOString().slice(0, 10);
   }
   function reselect(ctx, it) {
     const quotes = ctx.db.all("quotes").filter((q) => q.item_id === it.id && q.unit_price !== null);
@@ -1461,7 +1486,7 @@ ${ctx.appUrl}` });
   function list2(ctx) {
     const items = ctx.db.all("order_items").filter((it) => (it.status === "ordered" || it.status === "received") && canReceive(ctx.scope, it));
     const invIds = new Set(items.map((i) => i.inventory_item_id).filter(Boolean));
-    return { items, inventory: ctx.db.all("inventory_items").filter((r) => invIds.has(r.id)) };
+    return { items: items.map((it) => it.expected_on || it.status !== "ordered" ? it : { ...it, expected_on: expectedOf(it) }), inventory: ctx.db.all("inventory_items").filter((r) => invIds.has(r.id)) };
   }
   function check(ctx, it) {
     if (!canReceive(ctx.scope, it)) fail("forbidden", `${it.product_name}: 입고 처리 범위가 아닙니다.`);
@@ -1578,15 +1603,16 @@ ${ctx.appUrl}` });
       const e = m[k] || (m[k] = { qty: 0, pending: 0, ordered: 0, expected_on: "", lines: [] });
       const left = it.quantity - (it.received_qty || 0);
       e.qty += left;
+      const exp = expectedOf(it);
       if (it.status === "ordered") {
         e.ordered += left;
-        if (it.expected_on && (!e.expected_on || it.expected_on < e.expected_on)) e.expected_on = it.expected_on;
+        if (exp && (!e.expected_on || exp < e.expected_on)) e.expected_on = exp;
       } else e.pending += left;
-      e.lines.push({ round_id: it.round_id, requester_id: it.requester_id, vendor_name: it.vendor_name, status: it.status, quantity: left, expected_on: it.expected_on });
+      e.lines.push({ round_id: it.round_id, requester_id: it.requester_id, vendor_name: it.vendor_name, status: it.status, quantity: left, expected_on: expectedOf(it) });
     }
     return m;
   }
-  var isDelayed = (it, today) => it.status === "ordered" && !!it.expected_on && it.expected_on < today;
+  var isDelayed = (it, today) => it.status === "ordered" && !!expectedOf(it) && expectedOf(it) < today;
   function todo(ctx) {
     var _a;
     const s2 = ctx.scope;

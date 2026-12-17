@@ -1,4 +1,5 @@
 // 입고: 물품 수령 · 부분 수령 · 되돌리기 · 이슈 표시 · 보관 장소
+import { expectedOf } from './finalOrder';
 import type { Ctx } from '../ctx';
 import type { IssueFlag, OrderItem } from '../types';
 import { fail, kstIso, num } from '../util';
@@ -12,7 +13,8 @@ import { notifyItems } from './notices';
 export function list(ctx: Ctx) {
   const items = ctx.db.all('order_items').filter((it) => (it.status === 'ordered' || it.status === 'received') && canReceive(ctx.scope, it));
   const invIds = new Set(items.map((i) => i.inventory_item_id).filter(Boolean));
-  return { items, inventory: ctx.db.all('inventory_items').filter((r) => invIds.has(r.id)) };
+  // 예상 입고일이 비어 있으면 주문일 + 납기로 채워 보여 준다
+  return { items: items.map((it) => (it.expected_on || it.status !== 'ordered' ? it : { ...it, expected_on: expectedOf(it) })), inventory: ctx.db.all('inventory_items').filter((r) => invIds.has(r.id)) };
 }
 
 function check(ctx: Ctx, it: OrderItem) {
