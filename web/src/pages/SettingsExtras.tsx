@@ -268,3 +268,62 @@ function TankEditor({ t, onClose }: { t: Partial<StorageTank>; onClose: () => vo
     </div>
   );
 }
+
+// ── 한 달 예산 (팀 · 공용물품 사이트) ──
+/** 연구실에서 쓰던 한 달 예산 (만원) — 이름으로 맞춰 넣는다 */
+const DEFAULT_TEAM_BUDGET: [RegExp, number][] = [[/discovery|multispec/i, 700], [/immunomod|in\s*vivo|ifn/i, 636], [/^cgt/i, 572], [/lbx/i, 381], [/immunocytokine|others/i, 254], [/alzheimer/i, 190]];
+const DEFAULT_SITE_BUDGET: [RegExp, number][] = [[/에이비온|abion/i, 510], [/^20동/, 327], [/시흥/, 400], [/구로|시클리드/, 218], [/^81동/, 110]];
+export function BudgetsAdmin() {
+  const { me } = useSession();
+  const act = useAct();
+  const confirm = useConfirm();
+  const teams = me.teams.filter((t) => t.active);
+  const sites = me.sites.filter((x) => x.active);
+  const man = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(Math.round(v / 10000)));
+  const [t, setT] = useState<Record<string, string>>({});
+  const [s, setS] = useState<Record<string, string>>({});
+  const tv = (id: string, cur?: number | null) => t[id] ?? man(cur);
+  const sv = (id: string, cur?: number | null) => s[id] ?? man(cur);
+  const toWon = (v: string) => (v.trim() === '' ? null : Number(v) * 10000);
+  const changed = teams.some((x) => tv(x.id, x.monthly_budget) !== man(x.monthly_budget)) || sites.some((x) => sv(x.id, x.monthly_budget) !== man(x.monthly_budget));
+  const fillDefaults = () => {
+    const nt: Record<string, string> = {}, ns: Record<string, string> = {};
+    teams.forEach((x) => { const hit = DEFAULT_TEAM_BUDGET.find(([re]) => re.test(x.name)); if (hit) nt[x.id] = String(hit[1]); });
+    sites.forEach((x) => { const hit = DEFAULT_SITE_BUDGET.find(([re]) => re.test(x.name)); if (hit) ns[x.id] = String(hit[1]); });
+    setT(nt); setS(ns);
+  };
+  const save = () => confirm({
+    title: '한 달 예산을 저장할까요?',
+    lines: [...teams.map((x) => `${x.name}: ${tv(x.id, x.monthly_budget) ? `${tv(x.id, x.monthly_budget)}만원` : '없음'}`), ...sites.map((x) => `${x.name} 공용물품: ${sv(x.id, x.monthly_budget) ? `${sv(x.id, x.monthly_budget)}만원` : '없음'}`)],
+    run: () => act('budgets.save', {
+      teams: Object.fromEntries(teams.map((x) => [x.id, toWon(tv(x.id, x.monthly_budget))])),
+      sites: Object.fromEntries(sites.map((x) => [x.id, toWon(sv(x.id, x.monthly_budget))])),
+    }, '한 달 예산을 저장했습니다').then(() => { setT({}); setS({}); }),
+  });
+  const Row = ({ name, value, onChange }: { name: string; value: string; onChange: (v: string) => void }) => (
+    <label className="row" style={{ gap: 8 }}>
+      <span style={{ width: 220 }}>{name}</span>
+      <input className="input sm num" style={{ width: 110 }} inputMode="numeric" placeholder="없음" value={value} onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''))} />
+      <span className="small muted">만원</span>
+    </label>
+  );
+  return (
+    <Section title="한 달 예산" tag="팀 · 공용물품" full desc={<>팀마다(개인물품) · 사이트마다(공용물품) 한 달 예산을 <b>만원</b> 단위로 적습니다. 주문 요청 · 승인함 · 최종 주문장에 이번 달 합계와 남은 금액이 보입니다. 비워 두면 예산 없이 합계만 보입니다.</>}
+      action={<button className="btn outline sm" onClick={fillDefaults}>연구실 예산표 값 넣기</button>}>
+      <div className="grid2">
+        <div className="col" style={{ gap: 6 }}>
+          <b>팀 (개인물품)</b>
+          {teams.map((x) => <Row key={x.id} name={x.name} value={tv(x.id, x.monthly_budget)} onChange={(v) => setT({ ...t, [x.id]: v })} />)}
+        </div>
+        <div className="col" style={{ gap: 6 }}>
+          <b>사이트 (공용물품)</b>
+          {sites.map((x) => <Row key={x.id} name={x.name} value={sv(x.id, x.monthly_budget)} onChange={(v) => setS({ ...s, [x.id]: v })} />)}
+        </div>
+      </div>
+      <div className="row between">
+        <span className="small muted">‘연구실 예산표 값 넣기’: Discovery 700 · Immunomodulation(In vivo/IFN) 636 · CGT 572 · LBx 381 · Others 254 · Alzheimer’s 190 / 에이비온 510 · 20동 327 · 시흥 400 · 구로 218 · 81동 110 (만원)</span>
+        <button className="btn primary" disabled={!changed} onClick={save}>저장</button>
+      </div>
+    </Section>
+  );
+}

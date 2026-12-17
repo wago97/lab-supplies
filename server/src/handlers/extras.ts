@@ -191,3 +191,43 @@ export function logExport(ctx: Ctx, p: any) {
   audit(ctx, 'export', String(p.kind || '').slice(0, 40), 'export', '', String(p.rows ?? ''), String(p.file || '').slice(0, 120));
   return { ok: true };
 }
+
+/** 팀별 한 달 주문 금액 (개인물품). month = 'YYYY-MM' (기본: 이번 달)
+ *  - 주문 완료: 그달에 주문 처리한 품목의 확정 금액
+ *  - 진행 중: 승인 뒤 견적 · 주문 전 품목의 예상 금액 (기준 금액 × 수량) — 이번 달 화면에서만
+ *  - 승인 대기: 아직 승인 전인 품목의 예상 금액 — 이번 달 화면에서만
+ *  공용물품은 팀 합계에서 빼고 따로 더한다 */
+export function teamMonth(ctx: Ctx, p: any) {
+  const thisMonth = kstDate(ctx.now).slice(0, 7);
+  const month = /^\d{4}-\d{2}$/.test(String(p?.month || '')) ? String(p.month) : thisMonth;
+  const isNow = month === thisMonth;
+  type Sum = { ordered: number; planned: number; pending: number; count: number };
+  const zero = (): Sum => ({ ordered: 0, planned: 0, pending: 0, count: 0 });
+  const teams = new Map<string, Sum>();
+  const sites = new Map<string, Sum>();
+  const common = zero();
+  const items = itemsWithRef(ctx, ctx.db.all('order_items').filter((it) => ['pending', 'quote_wait', 'quoting', 'ordered', 'received'].includes(it.status)));
+  for (const it of items) {
+    if (it.kind !== 'common' && !it.team_id) continue;
+    const bucket = it.kind === 'common' ? (sites.get(it.site_id) || (sites.set(it.site_id, zero()), sites.get(it.site_id)!)) : (teams.get(it.team_id) || (teams.set(it.team_id, zero()), teams.get(it.team_id)!));
+    const est = (it.ref_price ?? 0) * it.quantity;
+    if ((it.status === 'ordered' || it.status === 'received') && (it.ordered_at || '').slice(0, 7) === month) {
+      bucket.ordered += it.amount ?? (it.unit_price ?? 0) * it.quantity;
+      bucket.count++;
+    } else if (isNow && (it.status === 'quote_wait' || it.status === 'quoting')) {
+      bucket.planned += it.unit_price != null ? it.unit_price * it.quantity : est;
+      bucket.count++;
+    } else if (isNow && it.status === 'pending') {
+      bucket.pending += est;
+      bucket.count++;
+    }
+  }
+  return {
+    month, isNow,
+    teams: ctx.db.all('teams').filter((t) => t.active).sort((a, b) => a.sort_order - b.sort_order)
+      .map((t) => ({ team_id: t.id, name: t.name, budget: t.monthly_budget ?? null, ...(teams.get(t.id) || zero()) })),
+    sites: ctx.db.all('sites').filter((x) => x.active).sort((a, b) => a.sort_order - b.sort_order)
+      .map((x) => ({ site_id: x.id, name: x.name, budget: x.monthly_budget ?? null, ...(sites.get(x.id) || zero()) })),
+    common: Array.from(sites.values()).reduce((a, b) => ({ ordered: a.ordered + b.ordered, planned: a.planned + b.planned, pending: a.pending + b.pending, count: a.count + b.count }), common),
+  };
+}

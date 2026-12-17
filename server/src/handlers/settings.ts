@@ -9,6 +9,14 @@ import { audit } from '../domain/audit';
 const s = (v: unknown, max = 200) => String(v ?? '').trim().slice(0, max);
 const userExists = (ctx: Ctx, id: string) => !id || !!ctx.db.get('users', id) || fail('bad_input', '선택한 사용자를 찾을 수 없습니다.');
 
+/** 한 달 예산 칸: '' · null → 없음, 숫자(원) */
+function budgetOf(v: unknown): number | null {
+  if (v === '' || v === null || v === undefined) return null;
+  const b = Number(String(v).replace(/[,\s원]/g, ''));
+  if (!(Number.isFinite(b) && b >= 0)) fail('bad_input', '한 달 예산은 0 이상의 숫자로 적어 주세요.');
+  return Math.round(b);
+}
+
 export function teamSave(ctx: Ctx, p: any) {
   requireAdmin(ctx);
   userExists(ctx, s(p.lead_user_id));
@@ -18,7 +26,8 @@ export function teamSave(ctx: Ctx, p: any) {
   let lead = s(p.lead_user_id), lead2 = s(p.lead2_user_id);
   if (!lead && lead2) { lead = lead2; lead2 = ''; }
   if (lead2 === lead) lead2 = '';
-  const patch = { name, lead_user_id: lead, lead2_user_id: lead2, active: p.active !== false };
+  const patch: Record<string, unknown> = { name, lead_user_id: lead, lead2_user_id: lead2, active: p.active !== false };
+  if ('monthly_budget' in p) patch.monthly_budget = budgetOf(p.monthly_budget);
   if (p.id) {
     const cur = ctx.db.get('teams', p.id) || fail('not_found', '팀을 찾을 수 없습니다.');
     audit(ctx, 'team', p.id, 'update', JSON.stringify({ name: cur.name, lead: cur.lead_user_id, lead2: cur.lead2_user_id || '' }), JSON.stringify(patch));
@@ -35,6 +44,7 @@ export function siteSave(ctx: Ctx, p: any) {
   const patch = {
     name: s(p.name), manager_user_id: s(p.manager_user_id), head_user_id: s(p.head_user_id), ship_label: s(p.ship_label),
     hint: s(p.hint), active: p.active !== false,
+    ...('monthly_budget' in p ? { monthly_budget: budgetOf(p.monthly_budget) } : {}),
   };
   if (!patch.name) fail('bad_input', '사이트 이름을 입력하세요.');
   if (p.id) {
@@ -240,4 +250,14 @@ export function userRoles(ctx: Ctx, p: any) {
   }
   audit(ctx, 'user', u.id, 'roles', JSON.stringify(u.roles), JSON.stringify(roles));
   return { user: ctx.db.update('users', u.id, { roles }) };
+}
+
+/** 한 달 예산을 한꺼번에 저장 (행정담당자 · 사이트 관리자): { teams: {id: 원|null}, sites: {id: 원|null} } */
+export function budgetsSave(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  let n = 0;
+  for (const [id, v] of Object.entries(p?.teams || {})) { if (ctx.db.get('teams', id)) { ctx.db.update('teams', id, { monthly_budget: budgetOf(v) }); n++; } }
+  for (const [id, v] of Object.entries(p?.sites || {})) { if (ctx.db.get('sites', id)) { ctx.db.update('sites', id, { monthly_budget: budgetOf(v) }); n++; } }
+  audit(ctx, 'settings', 'budgets', 'update', '', JSON.stringify(p));
+  return { saved: n };
 }

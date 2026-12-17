@@ -1,3 +1,4 @@
+import { BudgetLine } from '../components/TeamMonth';
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
@@ -174,6 +175,9 @@ export function Approvals() {
         </label>
       </div>
 
+      {/* 이번 달 금액: 팀장은 그 팀, 공용물품 관리자 · 동장은 그 사이트 (승인 대기 포함) */}
+      {scope.startsWith('lead:') && <BudgetLine kind="team" id={scope.slice(5)} />}
+      {(scope.startsWith('mgr:') || scope.startsWith('head:')) && <BudgetLine kind="site" id={scope.split(':')[1]} />}
       {(tab === 'bounced' || (tab === 'pending' && bounced.length > 0)) && bounced.length > 0 && (
         <section className="card pad col" style={{ gap: 14, borderColor: '#E2BFD9' }}>
           <div className="row"><StatusChip status="revision_requested" /><b>행정담당자가 돌려보낸 품목 {bounced.length}건</b></div>

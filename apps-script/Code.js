@@ -391,8 +391,8 @@ ${ctx.appUrl}` });
       last_login_at: "s",
       deleted_at: "s"
     },
-    teams: { id: "s", name: "s", lead_user_id: "s", active: "b", sort_order: "n", lead2_user_id: "s" },
-    sites: { id: "s", name: "s", manager_user_id: "s", head_user_id: "s", ship_label: "s", hint: "s", active: "b", sort_order: "n" },
+    teams: { id: "s", name: "s", lead_user_id: "s", active: "b", sort_order: "n", lead2_user_id: "s", monthly_budget: "n" },
+    sites: { id: "s", name: "s", manager_user_id: "s", head_user_id: "s", ship_label: "s", hint: "s", active: "b", sort_order: "n", monthly_budget: "n" },
     storage_places: { id: "s", site_id: "s", name: "s", temp: "s", sort_order: "n" },
     order_rounds: { id: "s", name: "s", deadline_at: "s", status: "s" },
     order_items: {
@@ -1754,6 +1754,45 @@ ${ctx.appUrl}` });
     audit(ctx, "export", String(p.kind || "").slice(0, 40), "export", "", String((_a = p.rows) != null ? _a : ""), String(p.file || "").slice(0, 120));
     return { ok: true };
   }
+  function teamMonth(ctx, p) {
+    var _a, _b, _c;
+    const thisMonth = kstDate(ctx.now).slice(0, 7);
+    const month = /^\d{4}-\d{2}$/.test(String((p == null ? void 0 : p.month) || "")) ? String(p.month) : thisMonth;
+    const isNow = month === thisMonth;
+    const zero = () => ({ ordered: 0, planned: 0, pending: 0, count: 0 });
+    const teams = /* @__PURE__ */ new Map();
+    const sites = /* @__PURE__ */ new Map();
+    const common = zero();
+    const items = itemsWithRef(ctx, ctx.db.all("order_items").filter((it) => ["pending", "quote_wait", "quoting", "ordered", "received"].includes(it.status)));
+    for (const it of items) {
+      if (it.kind !== "common" && !it.team_id) continue;
+      const bucket = it.kind === "common" ? sites.get(it.site_id) || (sites.set(it.site_id, zero()), sites.get(it.site_id)) : teams.get(it.team_id) || (teams.set(it.team_id, zero()), teams.get(it.team_id));
+      const est = ((_a = it.ref_price) != null ? _a : 0) * it.quantity;
+      if ((it.status === "ordered" || it.status === "received") && (it.ordered_at || "").slice(0, 7) === month) {
+        bucket.ordered += (_c = it.amount) != null ? _c : ((_b = it.unit_price) != null ? _b : 0) * it.quantity;
+        bucket.count++;
+      } else if (isNow && (it.status === "quote_wait" || it.status === "quoting")) {
+        bucket.planned += it.unit_price != null ? it.unit_price * it.quantity : est;
+        bucket.count++;
+      } else if (isNow && it.status === "pending") {
+        bucket.pending += est;
+        bucket.count++;
+      }
+    }
+    return {
+      month,
+      isNow,
+      teams: ctx.db.all("teams").filter((t) => t.active).sort((a, b) => a.sort_order - b.sort_order).map((t) => {
+        var _a2;
+        return { team_id: t.id, name: t.name, budget: (_a2 = t.monthly_budget) != null ? _a2 : null, ...teams.get(t.id) || zero() };
+      }),
+      sites: ctx.db.all("sites").filter((x) => x.active).sort((a, b) => a.sort_order - b.sort_order).map((x) => {
+        var _a2;
+        return { site_id: x.id, name: x.name, budget: (_a2 = x.monthly_budget) != null ? _a2 : null, ...sites.get(x.id) || zero() };
+      }),
+      common: Array.from(sites.values()).reduce((a, b) => ({ ordered: a.ordered + b.ordered, planned: a.planned + b.planned, pending: a.pending + b.pending, count: a.count + b.count }), common)
+    };
+  }
 
   // server/src/handlers/inventory.ts
   function list3(ctx) {
@@ -2140,6 +2179,12 @@ ${ctx.appUrl}` });
   // server/src/handlers/settings.ts
   var s = (v, max = 200) => String(v != null ? v : "").trim().slice(0, max);
   var userExists = (ctx, id) => !id || !!ctx.db.get("users", id) || fail("bad_input", "선택한 사용자를 찾을 수 없습니다.");
+  function budgetOf(v) {
+    if (v === "" || v === null || v === void 0) return null;
+    const b = Number(String(v).replace(/[,\s원]/g, ""));
+    if (!(Number.isFinite(b) && b >= 0)) fail("bad_input", "한 달 예산은 0 이상의 숫자로 적어 주세요.");
+    return Math.round(b);
+  }
   function teamSave(ctx, p) {
     requireAdmin(ctx);
     userExists(ctx, s(p.lead_user_id));
@@ -2153,6 +2198,7 @@ ${ctx.appUrl}` });
     }
     if (lead2 === lead) lead2 = "";
     const patch = { name, lead_user_id: lead, lead2_user_id: lead2, active: p.active !== false };
+    if ("monthly_budget" in p) patch.monthly_budget = budgetOf(p.monthly_budget);
     if (p.id) {
       const cur = ctx.db.get("teams", p.id) || fail("not_found", "팀을 찾을 수 없습니다.");
       audit(ctx, "team", p.id, "update", JSON.stringify({ name: cur.name, lead: cur.lead_user_id, lead2: cur.lead2_user_id || "" }), JSON.stringify(patch));
@@ -2171,7 +2217,8 @@ ${ctx.appUrl}` });
       head_user_id: s(p.head_user_id),
       ship_label: s(p.ship_label),
       hint: s(p.hint),
-      active: p.active !== false
+      active: p.active !== false,
+      ..."monthly_budget" in p ? { monthly_budget: budgetOf(p.monthly_budget) } : {}
     };
     if (!patch.name) fail("bad_input", "사이트 이름을 입력하세요.");
     if (p.id) {
@@ -2372,6 +2419,24 @@ ${ctx.appUrl}` });
     }
     audit(ctx, "user", u.id, "roles", JSON.stringify(u.roles), JSON.stringify(roles));
     return { user: ctx.db.update("users", u.id, { roles }) };
+  }
+  function budgetsSave(ctx, p) {
+    requireAdmin(ctx);
+    let n = 0;
+    for (const [id, v] of Object.entries((p == null ? void 0 : p.teams) || {})) {
+      if (ctx.db.get("teams", id)) {
+        ctx.db.update("teams", id, { monthly_budget: budgetOf(v) });
+        n++;
+      }
+    }
+    for (const [id, v] of Object.entries((p == null ? void 0 : p.sites) || {})) {
+      if (ctx.db.get("sites", id)) {
+        ctx.db.update("sites", id, { monthly_budget: budgetOf(v) });
+        n++;
+      }
+    }
+    audit(ctx, "settings", "budgets", "update", "", JSON.stringify(p));
+    return { saved: n };
   }
 
   // server/src/domain/storage.ts
@@ -2969,6 +3034,7 @@ ${ctx.appUrl}` });
     "inventory.setMin": W(setMin),
     "inventory.audit": W(stockAudit),
     todo: R(todo),
+    teamMonth: R(teamMonth),
     search: R(search),
     delegates: R(delegateList),
     "delegate.save": W(delegateSave),
@@ -2996,6 +3062,7 @@ ${ctx.appUrl}` });
     "comments.add": W(addComment),
     adminUsers: R(adminUsers),
     "team.save": W(teamSave),
+    "budgets.save": W(budgetsSave),
     "site.save": W(siteSave),
     "place.save": W(placeSave),
     "place.remove": W(placeRemove),

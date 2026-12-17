@@ -1,4 +1,5 @@
 // ④ 최종 주문장 (행정담당자): 업체 열 · 견적 입력과 수정 · 견적서 엑셀 반영 · 업체 확정 · 발주 리스트 엑셀 · 주문 처리
+import { BudgetTable } from '../components/TeamMonth';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -173,6 +174,10 @@ export function FinalOrder() {
       {panel === 'import' && <ImportPanel roundId={roundId} items={items} quotes={quotes} colNos={colNos} colName={colName} onClose={() => setPanel('')} onDone={(msg) => { setImportDone(msg); setPanel(''); }} />}
       {panel === 'po' && <PoPanel vendors={vendors} active={active} returned={returned} file={poFile} onClose={() => setPanel('')} onDownload={downloadPo} />}
 
+      <details className="card" style={{ padding: 0 }}>
+        <summary style={{ cursor: 'pointer', padding: '14px 24px', fontWeight: 700 }}>팀별 · 공용물품 이번 달 주문 금액과 예산 보기</summary>
+        <BudgetTable />
+      </details>
       <div className="grid4">
         <div className="kpi"><span className="l">품목</span><span className="v">{items.length}</span><span className="s">공용 {items.filter((i) => i.kind === 'common').length} · 개인 {items.filter((i) => i.kind === 'personal').length}</span></div>
         <div className="kpi"><span className="l" style={{ color: '#3F2D8F' }}>견적 입력</span><span className="v">{quoted} / {active.length}</span><span className="s">견적 단계 품목 중</span></div>

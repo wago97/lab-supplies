@@ -9,13 +9,15 @@ export interface User {
   /** 지운 사용자: 목록에서 빠지고 로그인할 수 없지만, 지난 기록의 이름을 위해 줄은 남긴다 */
   deleted_at?: string;
 }
-export interface Team { id: string; name: string; lead_user_id: string; lead2_user_id?: string; active: boolean; sort_order: number }
+export interface Team { id: string; name: string; lead_user_id: string; lead2_user_id?: string; active: boolean; sort_order: number; /** 한 달 예산 (원, 비우면 없음) */ monthly_budget?: number | null }
 /** 팀장 목록 (최대 2명) */
 export const teamLeads = (t: Pick<Team, 'lead_user_id' | 'lead2_user_id'> | null | undefined): string[] =>
   t ? Array.from(new Set([t.lead_user_id || '', t.lead2_user_id || ''].filter(Boolean))) : [];
 export interface Site {
   id: string; name: string; manager_user_id: string; head_user_id: string; ship_label: string; hint: string;
   active: boolean; sort_order: number;
+  /** 공용물품 한 달 예산 (원, 비우면 없음) */
+  monthly_budget?: number | null;
 }
 export type Temp = 'RT' | '4C' | '-20C' | '-80C' | '-196C' | '';
 export interface StoragePlace { id: string; site_id: string; name: string; temp: Temp; sort_order: number }

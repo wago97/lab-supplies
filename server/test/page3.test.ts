@@ -324,3 +324,27 @@ describe('납기 글 읽기', () => {
     expect(expectedOf({ expected_on: '2027-01-02', ordered_at: '2026-12-17', lead_time: '한달' })).toBe('2027-01-02');
   });
 });
+
+describe('팀별 한 달 금액 · 예산', () => {
+  it('주문 완료 · 진행 중 · 승인 대기를 팀별로 더하고 예산을 함께 준다', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    off('budgets.save', { teams: { team_1: 5000000 }, sites: { site_20: 1000000 } });
+    const m = env.as('u_member');
+    const a = m('cart.add', { ...ITEM, requester_quote_price: 10000 }).items[0];
+    const b = m('cart.add', { ...ITEM, cat_no: 'X-2', requester_quote_price: 3000 }).items[0];
+    m('order.submit', {});
+    env.as('u_lead')('approval.approve', { lines: [{ id: a.id }] });
+    let r = m('teamMonth', {});
+    let t = r.teams.find((x: any) => x.team_id === 'team_1');
+    expect([t.budget, t.planned, t.pending]).toEqual([5000000, 20000, 6000]);
+    off('final.setColumn', { roundId: 'r1', column_no: 1, vendor_name: 'A' });
+    off('final.setQuote', { itemId: a.id, column_no: 1, unit_price: 9000 });
+    off('final.order', { ids: [a.id] });
+    r = m('teamMonth', {});
+    t = r.teams.find((x: any) => x.team_id === 'team_1');
+    expect([t.ordered, t.planned, t.pending]).toEqual([18000, 0, 6000]);
+    expect(r.sites.find((x: any) => x.site_id === 'site_20').budget).toBe(1000000);
+    expect(b.id).toBeTruthy();
+  });
+});

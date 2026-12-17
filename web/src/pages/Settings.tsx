@@ -11,7 +11,7 @@ import { PastImport } from '../components/PastImport';
 import { StockImport } from '../components/StockImport';
 import { InvListImport } from '../components/InvListImport';
 import { EcoliImport } from '../components/EcoliImport';
-import { DelegatesAdmin, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
+import { BudgetsAdmin, DelegatesAdmin, QuickReasonsAdmin, StorageSettingsSection, VendorsManage } from './SettingsExtras';
 import type { AppSettings, EmailEvent, OptionType, Site, Team, User, VendorName, Round, Temp } from '../../../server/src/types';
 import { teamLeads } from '../../../server/src/types';
 
@@ -65,6 +65,7 @@ export function Settings() {
       {/* 항목마다 한 창씩, 위에서 아래로 */}
       <div className="col" style={{ gap: 20 }}>
       <Teams />
+      <BudgetsAdmin />
       <Sites />
       <Rounds />
       <Vendors />

@@ -7,7 +7,7 @@ import { kstIso, kstDate } from '../../../server/src/util';
 import type { OrderItem } from '../../../server/src/types';
 import pastItems from './testdata/past_items.json';
 
-const DB_KEY = 'ls_mockdb_v3';
+const DB_KEY = 'ls_mockdb_v4';
 const SESS_KEY = 'ls_mocksess';
 const QUOTA_KEY = 'ls_mockquota';
 
@@ -38,6 +38,9 @@ function demoData(db: MemoryDb) {
   U('u_officer', '강영임', '', 'site_81', ['admin_officer']);
   db.update('teams', 'team_3', { lead_user_id: 'u_kim' });
   db.update('teams', 'team_1', { lead_user_id: 'u_park' });
+  // 한 달 예산 (연구실 예산표, 원)
+  ([['team_1', 3810000], ['team_2', 7000000], ['team_3', 5720000], ['team_4', 6360000], ['team_5', 1900000], ['team_6', 2540000]] as const).forEach(([id, b]) => db.update('teams', id, { monthly_budget: b }));
+  ([['site_abion', 5100000], ['site_20', 3270000], ['site_siheung', 4000000], ['site_cichlid', 2180000], ['site_81', 1100000]] as const).forEach(([id, b]) => db.update('sites', id, { monthly_budget: b }));
   db.update('sites', 'site_abion', { manager_user_id: 'u_lee', head_user_id: 'u_kim' });
   db.update('sites', 'site_20', { manager_user_id: 'u_park' });
   [['셀룸 R8-1', '-20C'], ['셀룸 R8-2', '4C'], ['915호 실험대', 'RT'], ['903호 Deepfreezer', '-80C'], ['Cold Room', '4C']].forEach(([name, temp], i) =>

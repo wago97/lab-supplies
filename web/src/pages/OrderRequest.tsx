@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { pastCatalogQuery } from '../lib/pastCatalog';
+import { BudgetLine } from '../components/TeamMonth';
 import { useAct, useSession } from '../lib/session';
 import { useConfirm } from '../components/Confirm';
 import { useCurrentRound } from '../components/AppShell';
@@ -310,6 +311,9 @@ export function OrderRequest() {
                 </select>
               )}
             </label>
+            {/* 이번 달 금액: 개인물품은 팀, 공용물품은 사이트 (담아 둔 품목을 더해 보여 줌) */}
+            {kind === 'personal' && teamId && <BudgetLine kind="team" id={teamId} extra={sum(cart.filter((c) => c.kind === 'personal' && c.team_id === teamId).map(amountOf))} extraLabel="담아 둔 품목" />}
+            {kind === 'common' && siteId && <BudgetLine kind="site" id={siteId} extra={sum(cart.filter((c) => c.kind === 'common' && c.site_id === siteId).map(amountOf))} extraLabel="담아 둔 품목" />}
           </section>
 
           <section className="card pad col" style={{ gap: 16 }}>
