@@ -488,6 +488,21 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
       {file && groups && (() => {
         const byNo = new Map(items.map((i) => [i.item_no, i]));
         const ok = (r: Group['rows'][number]) => { const it = byNo.get(r.item_no); return !!it && r.price !== null && (it.status === 'quote_wait' || it.status === 'quoting'); };
+        // 줄이 빠지는 이유 (업체마다)
+        const why = (r: Group['rows'][number]) => {
+          const it = byNo.get(r.item_no);
+          if (!it) return '이번 차수에 없는 품목 번호';
+          if (r.price === null) return '단가 빈칸';
+          if (it.status === 'ordered' || it.status === 'received') return '이미 주문 처리한 품목';
+          if (it.status === 'revision_requested' || it.status === 'rejected') return '승인자에게 돌려보낸 품목';
+          if (it.status !== 'quote_wait' && it.status !== 'quoting') return '아직 견적 단계가 아닌 품목';
+          return '';
+        };
+        const reasons = (g: Group) => {
+          const m = new Map<string, number>();
+          g.rows.forEach((x) => { const w = why(x); if (w) m.set(w, (m.get(w) || 0) + 1); });
+          return [...m].map(([k, n]) => `${k} ${n}`).join(' · ');
+        };
         const used = Object.values(gcol);
         const dup = used.some((v, i) => used.indexOf(v) !== i);
         const applyAll = () => confirm({
@@ -517,14 +532,14 @@ function ImportPanel({ roundId, items, quotes, colNos, colName, onClose, onDone 
                         {Array.from({ length: Math.min(12, Math.max(0, ...colNos.filter((c) => colName(c))) + groups.length) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}열 · {colName(n) || '새 열(이 업체 이름으로)'}</option>)}
                       </select>
                     </td>
-                    <td className="num">{g.rows.filter(ok).length} / {g.rows.length}</td>
+                    <td className="num">{g.rows.filter(ok).length} / {g.rows.length}{reasons(g) && <div className="small" style={{ color: '#9E1F17', fontWeight: 600, textAlign: 'left', whiteSpace: 'normal', minWidth: 160 }}>빠짐: {reasons(g)}</div>}</td>
                     <td className="small mono">{g.rows.slice(0, 4).map((x) => `${x.item_no} ${x.price !== null ? won(x.price) : '—'}`).join(' · ')}{g.rows.length > 4 ? ' …' : ''}</td>
                   </tr>
                 ))}</tbody>
               </table>
             </div>
             <div className="row between">
-              <span className="small">{dup ? <b style={{ color: '#9E1F17' }}>두 업체가 같은 열을 고르고 있습니다. 열을 다르게 골라 주세요.</b> : <span className="muted">이미 값이 있는 칸은 파일 값으로 덮어씁니다. 주문 처리한 품목 · 돌려보낸 품목 · 단가가 빈 칸은 건너뜁니다</span>}</span>
+              <span className="small">{dup ? <b style={{ color: '#9E1F17' }}>두 업체가 같은 열을 고르고 있습니다. 열을 다르게 골라 주세요.</b> : !groups.some((g) => g.rows.some(ok)) ? <b style={{ color: '#9E1F17' }}>넣을 수 있는 줄이 없습니다. 위 ‘빠짐’ 이유를 확인하세요. 이번 차수에 없는 품목 번호라면 위쪽에서 고른 차수가 맞는지, 이 차수의 ‘견적 요청서 엑셀 받기’로 받은 파일인지 확인해 주세요.</b> : <span className="muted">이미 값이 있는 칸은 파일 값으로 덮어씁니다. 주문 처리한 품목 · 돌려보낸 품목 · 단가가 빈 칸은 건너뜁니다</span>}</span>
               <button className="btn primary" disabled={dup || !groups.some((g) => g.rows.some(ok))} onClick={applyAll}>업체 {groups.length}곳 한꺼번에 넣기</button>
             </div>
           </>
