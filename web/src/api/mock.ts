@@ -5,6 +5,7 @@ import { seedBase } from '../../../server/src/seed';
 import { catNorm } from '../../../server/src/domain/catNorm';
 import { kstIso, kstDate } from '../../../server/src/util';
 import type { OrderItem } from '../../../server/src/types';
+import pastItems from './testdata/past_items.json';
 
 const DB_KEY = 'ls_mockdb_v3';
 const SESS_KEY = 'ls_mocksess';
@@ -117,6 +118,16 @@ function demoData(db: MemoryDb) {
   db.insert('inbox', { id: 'ibx_1', user_id: 'u_hong', kind: 'revise', title: '주문 요청에 수정 요청이 왔습니다', body: 'Alexa Fluor® 488 Anti-p21 antibody [EPR362] (ab282187) × 1 — Cat# 확인 필요', item_id: 'itm_demo9', created_at: kstIso(now), read: false });
 }
 
+/** 테스트 페이지용 예전 주문 목록 (품목명 · Cat# · Brand · 용량 · 분류 · 실험 분류 · 온도 · 주문일, 주문자 이름은 뺌) */
+const PAST_FLAG = 'ls_mock_past_v1';
+function seedPast(d: MemoryDb) {
+  if (d.all('past_items').length) return;
+  pastItems.r.forEach((v, i) => {
+    const x = Object.fromEntries(pastItems.c.map((k, j) => [k, v[j]])) as any;
+    d.insert('past_items', { id: `past_${i + 1}`, ...x, cat_no_norm: catNorm(x.cat_no), source: '예전 주문장 (테스트용)', orderers: '' });
+  });
+}
+
 let db: MemoryDb | null = null;
 function getDb(): MemoryDb {
   if (db) return db;
@@ -126,8 +137,15 @@ function getDb(): MemoryDb {
   }
   if (!db) {
     db = new MemoryDb();
-    db.transact(() => demoData(db!));
+    db.transact(() => { demoData(db!); seedPast(db!); });
     localStorage.setItem(DB_KEY, JSON.stringify(db.data));
+    localStorage.setItem(PAST_FLAG, '1');
+  }
+  // 이미 테스트하던 브라우저에도 한 번은 예전 주문 목록을 채워 준다 (테스트한 내용은 그대로)
+  if (!localStorage.getItem(PAST_FLAG)) {
+    db.transact(() => seedPast(db!));
+    localStorage.setItem(DB_KEY, JSON.stringify(db.data));
+    localStorage.setItem(PAST_FLAG, '1');
   }
   db.onCommit = (data) => localStorage.setItem(DB_KEY, JSON.stringify(data));
   return db;
@@ -170,6 +188,7 @@ export function mockUsers() {
 }
 export function resetMock() {
   localStorage.removeItem(DB_KEY);
+  localStorage.removeItem(PAST_FLAG);
   localStorage.removeItem(SESS_KEY);
   localStorage.removeItem(QUOTA_KEY);
   db = null;
