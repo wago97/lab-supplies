@@ -99,6 +99,7 @@ function Teams() {
     });
   };
   const [adding, setAdding] = useState('');
+  const [merge, setMerge] = useState<{ from: string; into: string; name: string } | null>(null);
   return (
     <Section title="팀 관리" tag="개인물품" desc="팀을 추가하면 주문 요청 화면과 승인함에 바로 생깁니다. 팀장은 두 명까지 둘 수 있습니다(둘 중 한 사람이 승인하면 됩니다). 목록 위쪽에 이 팀으로 등록된 사람이, 아래쪽에 다른 팀 사람이 나옵니다. 팀을 없애면 비활성화됩니다." action={
       <div className="row"><input className="input sm" placeholder="새 팀 이름" aria-label="새 팀 이름" value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && adding.trim()) { e.preventDefault(); save(null, { name: adding.trim() }); } }} /><button className={`btn sm ${adding.trim() ? 'primary' : 'outline'}`} disabled={!adding.trim()} title={adding.trim() ? '' : '왼쪽 칸에 팀 이름을 먼저 적으세요'} onClick={() => save(null, { name: adding.trim() })}>+ 팀 추가</button></div>}>
@@ -114,7 +115,34 @@ function Teams() {
             {!teamLeads(t).length && <Tag bg="#FFF1D6" fg="#7A4D00">팀장 지정 필요</Tag>}
             <div className="grow" />
             {dirty && <button className="btn primary sm" onClick={() => save(t, { name: d.name, lead_user_id: d.lead_user_id, lead2_user_id: d.lead2_user_id || '' })}>저장</button>}
+            {t.active && <button className="btn ghost sm" onClick={() => setMerge(merge?.from === t.id ? null : { from: t.id, into: '', name: '' })}>다른 팀과 합치기</button>}
             <button className="btn ghost sm" onClick={() => save(t, { active: !t.active })}>{t.active ? '비활성화' : '다시 사용'}</button>
+            {merge?.from === t.id && (() => {
+              const others = me.teams.filter((x) => x.active && x.id !== t.id);
+              const into = me.teams.find((x) => x.id === merge.into);
+              const people = (me.directory || []).filter((u) => u.team_id === t.id).length;
+              return (
+                <div className="col" style={{ flexBasis: '100%', gap: 8, background: '#FAF8F3', borderRadius: 10, padding: 12 }}>
+                  <div className="small">{t.name} 팀의 사람과 주문 기록(진행 중인 주문 포함)을 아래 팀으로 옮기고, {t.name} 팀은 비활성화합니다. 한 달 금액도 합쳐서 계산됩니다.</div>
+                  <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <span className="small muted">합칠 팀</span>
+                    <select className="select sm" style={{ width: 'auto' }} aria-label="합칠 팀" value={merge.into} onChange={(e) => { const x = me.teams.find((y) => y.id === e.target.value); setMerge({ ...merge, into: e.target.value, name: x ? `${x.name} + ${t.name}` : '' }); }}>
+                      <option value="">팀 선택</option>
+                      {others.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    </select>
+                    <span className="small muted">합친 팀 이름</span>
+                    <input className="input sm" style={{ width: 320, flex: 'none' }} aria-label="합친 팀 이름" value={merge.name} disabled={!into} onChange={(e) => setMerge({ ...merge, name: e.target.value })} />
+                    <button className="btn primary sm" disabled={!into || !merge.name.trim()} onClick={() => into && confirm({
+                      title: `${t.name} 팀을 ${into.name} 팀에 합칠까요?`,
+                      lines: [`합친 팀 이름: ${merge.name.trim()}`, `옮길 사람: ${people}명 · 주문 기록도 모두 옮깁니다`, `팀장은 ${into.name} 팀장(${teamLeads(into).length ? teamLeads(into).map(name).join(' · ') : '지정 필요'})이 그대로 맡습니다. ${t.name} 팀의 승인 대기 건도 이 팀장에게 갑니다.`, `${t.name} 팀은 비활성화되어 목록 아래에 흐리게 남습니다.`],
+                      irreversible: true,
+                      run: () => act('team.merge', { from: t.id, into: into.id, name: merge.name.trim() }, `${merge.name.trim()} 팀으로 합쳤습니다`).then(() => setMerge(null)),
+                    })}>합치기</button>
+                    <button className="btn ghost sm" onClick={() => setMerge(null)}>취소</button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         );
       })}

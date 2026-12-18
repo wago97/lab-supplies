@@ -347,4 +347,18 @@ describe('팀별 한 달 금액 · 예산', () => {
     expect(r.sites.find((x: any) => x.site_id === 'site_20').budget).toBe(1000000);
     expect(b.id).toBeTruthy();
   });
+  it('팀 합치기: 사람 · 주문을 옮기고 금액이 합쳐지며 옛 팀은 비활성화', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    const m = env.as('u_member');
+    m('cart.add', { ...ITEM, requester_quote_price: 10000 });
+    m('order.submit', {});
+    const other = (off('teamMonth', {}).teams as any[]).find((x) => x.team_id !== 'team_1');
+    const r = off('team.merge', { from: 'team_1', into: other.team_id, name: '합친 팀', monthly_budget: 6360000 });
+    expect(r.items).toBeGreaterThan(0);
+    const tm = off('teamMonth', {});
+    expect(tm.teams.find((x: any) => x.team_id === 'team_1')).toBeUndefined();
+    const t = tm.teams.find((x: any) => x.team_id === other.team_id);
+    expect([t.name, t.budget, t.pending]).toEqual(['합친 팀', 6360000, 20000]);
+  });
 });

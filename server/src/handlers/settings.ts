@@ -37,6 +37,27 @@ export function teamSave(ctx: Ctx, p: any) {
   return { team: ctx.db.insert('teams', { id: newId('team'), sort_order: order, ...patch }) };
 }
 
+/** 팀 합치기: from 팀의 사람 · 주문 기록(진행 중 포함)을 into 팀으로 옮기고 from 팀은 비활성화 */
+export function teamMerge(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const from = ctx.db.get('teams', s(p.from)) || fail('not_found', '합칠 팀을 찾을 수 없습니다.');
+  const into = ctx.db.get('teams', s(p.into)) || fail('not_found', '합쳐질 팀을 찾을 수 없습니다.');
+  if (from.id === into.id) fail('bad_input', '같은 팀끼리는 합칠 수 없습니다.');
+  const users = ctx.db.all('users').filter((u) => u.team_id === from.id);
+  users.forEach((u) => ctx.db.update('users', u.id, { team_id: into.id }));
+  const items = ctx.db.all('order_items').filter((i) => i.team_id === from.id);
+  items.forEach((i) => ctx.db.update('order_items', i.id, { team_id: into.id }));
+  const patch: Record<string, unknown> = { active: false };
+  const name = s(p.name);
+  ctx.db.update('teams', from.id, patch);
+  const intoPatch: Record<string, unknown> = {};
+  if (name && name !== into.name) intoPatch.name = name;
+  if ('monthly_budget' in p) intoPatch.monthly_budget = budgetOf(p.monthly_budget);
+  if (Object.keys(intoPatch).length) ctx.db.update('teams', into.id, intoPatch);
+  audit(ctx, 'team', into.id, 'merge', from.id, JSON.stringify({ from: from.name, into: into.name, ...intoPatch, users: users.length, items: items.length }));
+  return { users: users.length, items: items.length };
+}
+
 export function siteSave(ctx: Ctx, p: any) {
   requireAdmin(ctx);
   userExists(ctx, s(p.manager_user_id));

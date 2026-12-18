@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-17
+// 물품 관리 API · 2026-12-18
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -2207,6 +2207,25 @@ ${ctx.appUrl}` });
     const order2 = ctx.db.all("teams").length + 1;
     return { team: ctx.db.insert("teams", { id: newId("team"), sort_order: order2, ...patch }) };
   }
+  function teamMerge(ctx, p) {
+    requireAdmin(ctx);
+    const from = ctx.db.get("teams", s(p.from)) || fail("not_found", "합칠 팀을 찾을 수 없습니다.");
+    const into = ctx.db.get("teams", s(p.into)) || fail("not_found", "합쳐질 팀을 찾을 수 없습니다.");
+    if (from.id === into.id) fail("bad_input", "같은 팀끼리는 합칠 수 없습니다.");
+    const users = ctx.db.all("users").filter((u) => u.team_id === from.id);
+    users.forEach((u) => ctx.db.update("users", u.id, { team_id: into.id }));
+    const items = ctx.db.all("order_items").filter((i) => i.team_id === from.id);
+    items.forEach((i) => ctx.db.update("order_items", i.id, { team_id: into.id }));
+    const patch = { active: false };
+    const name = s(p.name);
+    ctx.db.update("teams", from.id, patch);
+    const intoPatch = {};
+    if (name && name !== into.name) intoPatch.name = name;
+    if ("monthly_budget" in p) intoPatch.monthly_budget = budgetOf(p.monthly_budget);
+    if (Object.keys(intoPatch).length) ctx.db.update("teams", into.id, intoPatch);
+    audit(ctx, "team", into.id, "merge", from.id, JSON.stringify({ from: from.name, into: into.name, ...intoPatch, users: users.length, items: items.length }));
+    return { users: users.length, items: items.length };
+  }
   function siteSave(ctx, p) {
     requireAdmin(ctx);
     userExists(ctx, s(p.manager_user_id));
@@ -3062,6 +3081,7 @@ ${ctx.appUrl}` });
     "comments.add": W(addComment),
     adminUsers: R(adminUsers),
     "team.save": W(teamSave),
+    "team.merge": W(teamMerge),
     "budgets.save": W(budgetsSave),
     "site.save": W(siteSave),
     "place.save": W(placeSave),

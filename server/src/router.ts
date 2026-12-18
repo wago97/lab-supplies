@@ -123,6 +123,7 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   'comments.add': W(notify.addComment),
   adminUsers: R(settings.adminUsers),
   'team.save': W(settings.teamSave),
+  'team.merge': W(settings.teamMerge),
   'budgets.save': W(settings.budgetsSave),
   'site.save': W(settings.siteSave),
   'place.save': W(settings.placeSave),
