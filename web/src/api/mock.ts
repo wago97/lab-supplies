@@ -122,12 +122,18 @@ function demoData(db: MemoryDb) {
 }
 
 /** 테스트 페이지용 예전 주문 목록 (품목명 · Cat# · Brand · 용량 · 분류 · 실험 분류 · 온도 · 주문일, 주문자 이름은 뺌) */
-const PAST_FLAG = 'ls_mock_past_v1';
+const PAST_FLAG = 'ls_mock_past_v2'; // 묶음이 바뀌면 올린다 (12월 주문 목록 추가)
+/** 묶어 둔 예전 주문 목록을 넣는다: 비어 있으면 통째로, 있으면 새 품목은 더하고 더 최근 주문이면 바꾼다 */
 function seedPast(d: MemoryDb) {
-  if (d.all('past_items').length) return;
-  pastItems.r.forEach((v, i) => {
+  const key = (x: { cat_no_norm: string; product_name: string }) => x.cat_no_norm || `name:${x.product_name.toLowerCase()}`;
+  const cur = new Map(d.all('past_items').map((x) => [key(x), x]));
+  let n = d.all('past_items').length;
+  pastItems.r.forEach((v) => {
     const x = Object.fromEntries(pastItems.c.map((k, j) => [k, v[j]])) as any;
-    d.insert('past_items', { id: `past_${i + 1}`, ...x, cat_no_norm: catNorm(x.cat_no), source: '예전 주문장 (테스트용)', orderers: '' });
+    const row = { ...x, cat_no_norm: catNorm(x.cat_no), source: '예전 주문장 (테스트용)' };
+    const old = cur.get(key(row));
+    if (!old) d.insert('past_items', { id: `past_${++n}_${Date.now() % 100000}`, ...row, orderers: '' });
+    else if ((row.ordered_at || '') > (old.ordered_at || '')) d.update('past_items', old.id, row);
   });
 }
 
