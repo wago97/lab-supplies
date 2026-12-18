@@ -2198,7 +2198,7 @@ ${ctx.appUrl}` });
     }
     if (lead2 === lead) lead2 = "";
     const patch = { name, lead_user_id: lead, lead2_user_id: lead2, active: p.active !== false };
-    if ("monthly_budget" in p) patch.monthly_budget = budgetOf(p.monthly_budget);
+    if (p.monthly_budget !== void 0) patch.monthly_budget = budgetOf(p.monthly_budget);
     if (p.id) {
       const cur = ctx.db.get("teams", p.id) || fail("not_found", "팀을 찾을 수 없습니다.");
       audit(ctx, "team", p.id, "update", JSON.stringify({ name: cur.name, lead: cur.lead_user_id, lead2: cur.lead2_user_id || "" }), JSON.stringify(patch));
@@ -2237,7 +2237,7 @@ ${ctx.appUrl}` });
       ship_label: s(p.ship_label),
       hint: s(p.hint),
       active: p.active !== false,
-      ..."monthly_budget" in p ? { monthly_budget: budgetOf(p.monthly_budget) } : {}
+      ...p.monthly_budget !== void 0 ? { monthly_budget: budgetOf(p.monthly_budget) } : {}
     };
     if (!patch.name) fail("bad_input", "사이트 이름을 입력하세요.");
     if (p.id) {
