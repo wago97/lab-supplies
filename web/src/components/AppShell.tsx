@@ -18,7 +18,7 @@ export function useCurrentRound() {
 
 export type Todo = {
   revise: number; reviseReason: string; cart: number; roundDeadline: string; storageRejected: { cell: number; ecoli: number };
-  approvals: number; approvalsPending: number; approvalsBounced: number; approvalsOldest: string; approvalsVia: number;
+  approvals: number; approvalsPending: number; approvalsBounced: number; approvalsQuote?: number; approvalsOldest: string; approvalsVia: number;
   receiving: number; receivingDelayed: number; inventoryNeed: number; inventoryNeedOnOrder: number;
   finalQueue: number; finalNoQuote: number; storageApprovals: number; storageApprovalsCell: number; delayedAll: number;
   prevRound: { id: string; name: string } | null;

@@ -7,7 +7,7 @@ import { uniq } from '../util';
 
 export type NoticeEvent =
   | 'submit' | 'approve' | 'revise' | 'reject' | 'forward' | 'admin_revise' | 'admin_reject'
-  | 'head_edit' | 'head_reject' | 'ordered' | 'received';
+  | 'head_edit' | 'head_reject' | 'ordered' | 'received' | 'quote_review' | 'quote_ok' | 'quote_reject';
 
 const TITLES: Record<NoticeEvent, string> = {
   submit: '승인 요청이 들어왔습니다',
@@ -21,7 +21,12 @@ const TITLES: Record<NoticeEvent, string> = {
   head_reject: '동장이 품목을 반려했습니다',
   ordered: '주문이 완료되었습니다',
   received: '물품이 입고되었습니다',
+  quote_review: '견적 금액 확인을 요청했습니다',
+  quote_ok: '승인자가 견적 금액을 확인했습니다',
+  quote_reject: '승인자가 견적을 보고 반려했습니다',
 };
+
+const officerIds = (ctx: Ctx) => ctx.db.all('users').filter((u) => u.active && (u.roles || []).includes('admin_officer')).map((u) => u.id);
 
 export function noticesFor(ctx: Ctx, ev: NoticeEvent, items: OrderItem[], reason = ''): ItemNotice[] {
   return items.map((it) => {
@@ -32,6 +37,9 @@ export function noticesFor(ctx: Ctx, ev: NoticeEvent, items: OrderItem[], reason
       case 'admin_reject':
       case 'head_edit':
       case 'head_reject': userIds = uniq([it.requester_id, it.approver_id].filter(Boolean)); break;
+      case 'quote_review': userIds = approverIdsOf(ctx.db, it); break;
+      case 'quote_ok': userIds = officerIds(ctx); break;
+      case 'quote_reject': userIds = uniq([it.requester_id, ...officerIds(ctx)]); break;
       default: userIds = [it.requester_id];
     }
     const lines = [itemLine(it) + (reason ? ` — ${reason}` : '')];

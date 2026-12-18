@@ -23,6 +23,7 @@ export const SCHEMA = {
     inventory_ack: 'b', vendor_name: 's', vendor_col: 'n', unit_price: 'n', amount: 'n', lead_time: 's', ordered_at: 's',
     received_qty: 'n', received_at: 's', receiver_id: 's', inventory_item_id: 's', issue_flag: 's', updated_at: 's',
     item_no: 's', receive_closed: 'b', expected_on: 's', acted_for: 's', vendor_manual: 'b',
+    qr_state: 's', qr_amount: 'n', qr_at: 's', qr_by: 's', qr_note: 's', qr_from_qty: 'n',
   },
   quotes: { id: 's', item_id: 's', column_no: 'n', unit_price: 'n', note: 's', lead_days: 'n', source: 's', import_file: 's', updated_by: 's', updated_at: 's' },
   round_vendor_columns: { id: 's', round_id: 's', column_no: 'n', vendor_name: 's' },

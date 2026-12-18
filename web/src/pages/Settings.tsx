@@ -327,7 +327,7 @@ function EmailDefaults() {
   const act = useAct();
   const EVENTS: [EmailEvent, string][] = [
     ['submit', '승인 요청 → 승인자'], ['approve', '승인 → 주문자'], ['revise', '수정 요청 → 주문자'], ['reject', '반려 → 주문자'],
-    ['admin_return', '행정 반송 · 반려 → 승인자 · 주문자'], ['head_change', '동장 수정 · 반려 → 주문자 · 팀장'], ['ordered', '주문 완료 → 주문자'], ['received', '입고 완료 → 주문자'],
+    ['admin_return', '행정 반송 · 반려 → 승인자 · 주문자'], ['head_change', '동장 수정 · 반려 → 주문자 · 팀장'], ['ordered', '주문 완료 → 주문자'], ['received', '입고 완료 → 주문자'], ['quote_review', '견적 확인 요청 · 결과 → 승인자 · 행정'],
   ];
   return (
     <Section title="이메일 기본값" tag="개인 Gmail · 하루 약 100명" desc="상태가 바뀔 때마다 앱 알림은 항상 남습니다. 이메일은 처리하는 사람이 확인 창에서 고르며, 여기서 정한 값이 그 체크박스의 처음 값이 됩니다. 하루 발송 한도를 아끼려면 꼭 필요한 것만 켜 두세요.">

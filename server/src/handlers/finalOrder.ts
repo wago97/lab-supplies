@@ -11,7 +11,7 @@ export function get(ctx: Ctx, p: any) {
   requireAdmin(ctx);
   const roundId = String(p?.roundId ?? '');
   const items = ctx.db.all('order_items').filter(
-    (it) => it.round_id === roundId && (['quote_wait', 'quoting', 'ordered', 'received'].includes(it.status) || !!it.admin_return_mode || (it.status === 'rejected' && it.head_action === 'reject')),
+    (it) => it.round_id === roundId && (['quote_wait', 'quoting', 'ordered', 'received'].includes(it.status) || !!it.admin_return_mode || (it.status === 'rejected' && (it.head_action === 'reject' || !!it.qr_by))),
   );
   const ids = new Set(items.map((i) => i.id));
   return {
@@ -232,6 +232,33 @@ export function returnItems(ctx: Ctx, p: any) {
   return { items: done, ...sent };
 }
 
+/** 견적 확인 요청: 업체 · 단가가 정해진 품목을 승인자(팀장 · 공용물품 관리자)에게 다시 보낸다 */
+export function requestReview(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const note = String(p.note ?? '').trim().slice(0, 300);
+  const at = kstIso(ctx.now);
+  const done = loadItems(ctx, p.ids).map((it) => {
+    editable(it);
+    if (it.unit_price === null) fail('bad_input', `${it.product_name}: 업체와 단가를 먼저 정하세요.`);
+    audit(ctx, 'order_item', it.id, 'quote_review', it.qr_state || '', 'requested', note);
+    return patchItem(ctx, it.id, { qr_state: 'requested', qr_at: at, qr_by: '', qr_note: note, qr_amount: null, qr_from_qty: null });
+  });
+  const sent = notifyItems(ctx, 'quote_review', done, !!p.email, note);
+  return { items: done, ...sent };
+}
+
+/** 견적 확인 요청 거두기 */
+export function cancelReview(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const done = loadItems(ctx, p.ids).map((it) => {
+    editable(it);
+    if (it.qr_state !== 'requested') return it;
+    audit(ctx, 'order_item', it.id, 'quote_review_cancel', 'requested', '');
+    return patchItem(ctx, it.id, { qr_state: '', qr_at: '', qr_note: '' });
+  });
+  return { items: done };
+}
+
 export function order(ctx: Ctx, p: any) {
   requireAdmin(ctx);
   const date = /^\d{4}-\d{2}-\d{2}$/.test(String(p.ordered_at || '')) ? String(p.ordered_at) : kstDate(ctx.now);
@@ -239,6 +266,7 @@ export function order(ctx: Ctx, p: any) {
   const done = loadItems(ctx, p.ids).map((it) => {
     editable(it);
     if (!it.vendor_name || it.unit_price === null) fail('bad_input', `${it.product_name}: 업체와 단가를 먼저 확정하세요.`);
+    if (it.qr_state === 'requested') fail('bad_state', `${it.product_name}: 승인자의 견적 확인을 기다리는 중입니다. 확인을 받거나 요청을 거둔 뒤 주문하세요.`);
     assertMove(it.status, 'ordered', it.product_name);
     audit(ctx, 'order_item', it.id, 'order', it.status, 'ordered', it.vendor_name);
     const q = it.vendor_col !== null ? ctx.db.all('quotes').find((x) => x.item_id === it.id && x.column_no === it.vendor_col) : undefined;

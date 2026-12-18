@@ -108,7 +108,8 @@ var LabApp = (() => {
       ordered: false,
       received: false,
       storage: false,
-      delegate: false
+      delegate: false,
+      quote_review: false
     }
   };
 
@@ -453,7 +454,13 @@ ${ctx.appUrl}` });
       receive_closed: "b",
       expected_on: "s",
       acted_for: "s",
-      vendor_manual: "b"
+      vendor_manual: "b",
+      qr_state: "s",
+      qr_amount: "n",
+      qr_at: "s",
+      qr_by: "s",
+      qr_note: "s",
+      qr_from_qty: "n"
     },
     quotes: { id: "s", item_id: "s", column_no: "n", unit_price: "n", note: "s", lead_days: "n", source: "s", import_file: "s", updated_by: "s", updated_at: "s" },
     round_vendor_columns: { id: "s", round_id: "s", column_no: "n", vendor_name: "s" },
@@ -753,8 +760,12 @@ ${ctx.appUrl}` });
     head_edit: "동장이 품목을 조정했습니다",
     head_reject: "동장이 품목을 반려했습니다",
     ordered: "주문이 완료되었습니다",
-    received: "물품이 입고되었습니다"
+    received: "물품이 입고되었습니다",
+    quote_review: "견적 금액 확인을 요청했습니다",
+    quote_ok: "승인자가 견적 금액을 확인했습니다",
+    quote_reject: "승인자가 견적을 보고 반려했습니다"
   };
+  var officerIds = (ctx) => ctx.db.all("users").filter((u) => u.active && (u.roles || []).includes("admin_officer")).map((u) => u.id);
   function noticesFor(ctx, ev, items, reason = "") {
     return items.map((it) => {
       let userIds;
@@ -769,6 +780,15 @@ ${ctx.appUrl}` });
         case "head_edit":
         case "head_reject":
           userIds = uniq([it.requester_id, it.approver_id].filter(Boolean));
+          break;
+        case "quote_review":
+          userIds = approverIdsOf(ctx.db, it);
+          break;
+        case "quote_ok":
+          userIds = officerIds(ctx);
+          break;
+        case "quote_reject":
+          userIds = uniq([it.requester_id, ...officerIds(ctx)]);
           break;
         default:
           userIds = [it.requester_id];
@@ -1168,6 +1188,55 @@ ${ctx.appUrl}` });
     const sent = notifyItems(ctx, "head_reject", [r], !!p.email, reason);
     return { item: r, ...sent };
   }
+  function quoteApprove(ctx, p) {
+    const lines2 = Array.isArray(p == null ? void 0 : p.lines) ? p.lines : [];
+    if (!lines2.length) fail("bad_input", "확인할 품목을 고르세요.");
+    const at = kstIso(ctx.now);
+    const done = lines2.map((l) => {
+      const it = loadItem(ctx, l.id);
+      requireRole(ctx, it);
+      if (it.qr_state !== "requested" || !(it.status === "quoting" || it.status === "quote_wait")) fail("bad_state", `${it.product_name}: 견적 확인을 기다리는 품목이 아닙니다.`);
+      const q = num(l.quantity);
+      if (q !== null && q <= 0) fail("bad_input", "수량은 0보다 커야 합니다. 주문하지 않으려면 반려하세요.");
+      const qty = q != null ? q : it.quantity;
+      const amount = it.unit_price !== null ? it.unit_price * qty : it.amount;
+      audit(ctx, "order_item", it.id, "quote_approve", String(it.quantity), String(qty), it.vendor_name);
+      return patchItem(ctx, it.id, {
+        quantity: qty,
+        amount,
+        qr_state: "approved",
+        qr_amount: amount,
+        qr_at: at,
+        qr_by: ctx.user.id,
+        qr_from_qty: qty !== it.quantity ? it.quantity : null
+      });
+    });
+    const sent = notifyItems(ctx, "quote_ok", done, !!p.email);
+    return { items: done, ...sent };
+  }
+  function quoteReject(ctx, p) {
+    const reason = reasonOf(p);
+    const at = kstIso(ctx.now);
+    const done = loadItems(ctx, p.ids).map((it) => {
+      const role = requireRole(ctx, it);
+      if (it.qr_state !== "requested") fail("bad_state", `${it.product_name}: 견적 확인을 기다리는 품목이 아닙니다.`);
+      assertMove(it.status, "rejected", it.product_name);
+      audit(ctx, "order_item", it.id, "quote_reject", it.status, "rejected", reason);
+      return patchItem(ctx, it.id, {
+        status: "rejected",
+        decision_reason: reason,
+        approver_id: ctx.user.id,
+        approver_role: role,
+        decided_at: at,
+        qr_state: "",
+        qr_by: ctx.user.id,
+        qr_at: at,
+        acted_for: actedFor(ctx.scope, it)
+      });
+    });
+    const sent = notifyItems(ctx, "quote_reject", done, !!p.email, reason);
+    return { items: done, ...sent };
+  }
 
   // server/src/handlers/finalOrder.ts
   function get(ctx, p) {
@@ -1175,7 +1244,7 @@ ${ctx.appUrl}` });
     requireAdmin(ctx);
     const roundId = String((_a = p == null ? void 0 : p.roundId) != null ? _a : "");
     const items = ctx.db.all("order_items").filter(
-      (it) => it.round_id === roundId && (["quote_wait", "quoting", "ordered", "received"].includes(it.status) || !!it.admin_return_mode || it.status === "rejected" && it.head_action === "reject")
+      (it) => it.round_id === roundId && (["quote_wait", "quoting", "ordered", "received"].includes(it.status) || !!it.admin_return_mode || it.status === "rejected" && (it.head_action === "reject" || !!it.qr_by))
     );
     const ids = new Set(items.map((i) => i.id));
     return {
@@ -1395,6 +1464,30 @@ ${ctx.appUrl}` });
     const sent = notifyItems(ctx, mode === "reject" ? "admin_reject" : "admin_revise", done, !!p.email, reason);
     return { items: done, ...sent };
   }
+  function requestReview(ctx, p) {
+    var _a;
+    requireAdmin(ctx);
+    const note = String((_a = p.note) != null ? _a : "").trim().slice(0, 300);
+    const at = kstIso(ctx.now);
+    const done = loadItems(ctx, p.ids).map((it) => {
+      editable(it);
+      if (it.unit_price === null) fail("bad_input", `${it.product_name}: 업체와 단가를 먼저 정하세요.`);
+      audit(ctx, "order_item", it.id, "quote_review", it.qr_state || "", "requested", note);
+      return patchItem(ctx, it.id, { qr_state: "requested", qr_at: at, qr_by: "", qr_note: note, qr_amount: null, qr_from_qty: null });
+    });
+    const sent = notifyItems(ctx, "quote_review", done, !!p.email, note);
+    return { items: done, ...sent };
+  }
+  function cancelReview(ctx, p) {
+    requireAdmin(ctx);
+    const done = loadItems(ctx, p.ids).map((it) => {
+      editable(it);
+      if (it.qr_state !== "requested") return it;
+      audit(ctx, "order_item", it.id, "quote_review_cancel", "requested", "");
+      return patchItem(ctx, it.id, { qr_state: "", qr_at: "", qr_note: "" });
+    });
+    return { items: done };
+  }
   function order(ctx, p) {
     requireAdmin(ctx);
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(p.ordered_at || "")) ? String(p.ordered_at) : kstDate(ctx.now);
@@ -1403,6 +1496,7 @@ ${ctx.appUrl}` });
       var _a;
       editable(it);
       if (!it.vendor_name || it.unit_price === null) fail("bad_input", `${it.product_name}: 업체와 단가를 먼저 확정하세요.`);
+      if (it.qr_state === "requested") fail("bad_state", `${it.product_name}: 승인자의 견적 확인을 기다리는 중입니다. 확인을 받거나 요청을 거둔 뒤 주문하세요.`);
       assertMove(it.status, "ordered", it.product_name);
       audit(ctx, "order_item", it.id, "order", it.status, "ordered", it.vendor_name);
       const q = it.vendor_col !== null ? ctx.db.all("quotes").find((x) => x.item_id === it.id && x.column_no === it.vendor_col) : void 0;
@@ -1621,6 +1715,7 @@ ${ctx.appUrl}` });
     const me = ctx.user.id;
     const mine = items.filter((i) => i.requester_id === me);
     const approvalItems = items.filter((it) => approvalRole(s2, it) !== null);
+    const qrWaiting = (it) => it.qr_state === "requested" && (it.status === "quote_wait" || it.status === "quoting");
     const recv = items.filter((it) => it.status === "ordered" && canReceive(s2, it));
     const since = kstDate(new Date(ctx.now.getTime() - 14 * 864e5));
     const myRejectedStorage = ctx.db.all("storage_requests").filter((r) => r.requester_id === me && r.status === "rejected" && (r.decided_at || "").slice(0, 10) >= since);
@@ -1643,7 +1738,8 @@ ${ctx.appUrl}` });
       roundDeadline: (cur == null ? void 0 : cur.deadline_at) || "",
       storageRejected: { cell: myRejectedStorage.filter((r) => r.target === "cell").length, ecoli: myRejectedStorage.filter((r) => r.target === "ecoli").length },
       // 승인 역할
-      approvals: approvalItems.filter((i) => i.status === "pending").length + approvalItems.filter(isBounced2).length,
+      approvals: approvalItems.filter((i) => i.status === "pending").length + approvalItems.filter(isBounced2).length + approvalItems.filter(qrWaiting).length,
+      approvalsQuote: approvalItems.filter(qrWaiting).length,
       approvalsPending: approvalItems.filter((i) => i.status === "pending").length,
       approvalsBounced: approvalItems.filter(isBounced2).length,
       approvalsOldest: pendingOldest,
@@ -3019,6 +3115,8 @@ ${ctx.appUrl}` });
     "approval.approve": W(approve),
     "approval.revise": W(revise),
     "approval.reject": W(reject),
+    "approval.quoteApprove": W(quoteApprove),
+    "approval.quoteReject": W(quoteReject),
     "head.edit": W(headEdit),
     "head.reject": W(headReject),
     finalOrder: R(get),
@@ -3028,6 +3126,8 @@ ${ctx.appUrl}` });
     "final.confirm": W(confirm),
     "final.return": W(returnItems),
     "final.order": W(order),
+    "final.requestReview": W(requestReview),
+    "final.cancelReview": W(cancelReview),
     "final.assignNumbers": W(assignNumbers),
     "final.clearColumn": W(clearColumn),
     "final.importQuotes": W(importQuotes),

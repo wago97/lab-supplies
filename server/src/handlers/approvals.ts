@@ -118,3 +118,44 @@ export function headReject(ctx: Ctx, p: any) {
   const sent = notifyItems(ctx, 'head_reject', [r], !!p.email, reason);
   return { item: r, ...sent };
 }
+
+/** 견적 확인: 행정이 보낸 견적가를 보고 승인 (수량을 고칠 수 있음) */
+export function quoteApprove(ctx: Ctx, p: any) {
+  const lines: { id: string; quantity?: unknown }[] = Array.isArray(p?.lines) ? p.lines : [];
+  if (!lines.length) fail('bad_input', '확인할 품목을 고르세요.');
+  const at = kstIso(ctx.now);
+  const done = lines.map((l) => {
+    const it = loadItem(ctx, l.id);
+    requireRole(ctx, it);
+    if (it.qr_state !== 'requested' || !(it.status === 'quoting' || it.status === 'quote_wait')) fail('bad_state', `${it.product_name}: 견적 확인을 기다리는 품목이 아닙니다.`);
+    const q = num(l.quantity);
+    if (q !== null && q <= 0) fail('bad_input', '수량은 0보다 커야 합니다. 주문하지 않으려면 반려하세요.');
+    const qty = q ?? it.quantity;
+    const amount = it.unit_price !== null ? it.unit_price * qty : it.amount;
+    audit(ctx, 'order_item', it.id, 'quote_approve', String(it.quantity), String(qty), it.vendor_name);
+    return patchItem(ctx, it.id, {
+      quantity: qty, amount, qr_state: 'approved', qr_amount: amount, qr_at: at, qr_by: ctx.user.id,
+      qr_from_qty: qty !== it.quantity ? it.quantity : null,
+    });
+  });
+  const sent = notifyItems(ctx, 'quote_ok', done, !!p.email);
+  return { items: done, ...sent };
+}
+
+/** 견적 확인: 견적가를 보고 반려 (주문하지 않음) */
+export function quoteReject(ctx: Ctx, p: any) {
+  const reason = reasonOf(p);
+  const at = kstIso(ctx.now);
+  const done = loadItems(ctx, p.ids).map((it) => {
+    const role = requireRole(ctx, it);
+    if (it.qr_state !== 'requested') fail('bad_state', `${it.product_name}: 견적 확인을 기다리는 품목이 아닙니다.`);
+    assertMove(it.status, 'rejected', it.product_name);
+    audit(ctx, 'order_item', it.id, 'quote_reject', it.status, 'rejected', reason);
+    return patchItem(ctx, it.id, {
+      status: 'rejected', decision_reason: reason, approver_id: ctx.user.id, approver_role: role, decided_at: at,
+      qr_state: '', qr_by: ctx.user.id, qr_at: at, acted_for: actedFor(ctx.scope, it),
+    });
+  });
+  const sent = notifyItems(ctx, 'quote_reject', done, !!p.email, reason);
+  return { items: done, ...sent };
+}

@@ -12,7 +12,7 @@ import { approvalRole } from '../../../server/src/domain/routing';
 import { DelegationBox, PickApprove } from '../components/ApprovalExtras';
 
 type ScopeKey = string; // lead:<team> | mgr:<site> | head:<site>
-type Tab = 'pending' | 'bounced' | 'sent' | 'done';
+type Tab = 'pending' | 'quote' | 'bounced' | 'sent' | 'done';
 
 export function Approvals() {
   const { me, name, siteName, teamName } = useSession();
@@ -38,6 +38,8 @@ export function Approvals() {
   const [qty, setQty] = useState<Record<string, string>>({});
   const [price, setPrice] = useState<Record<string, string>>({});
   const [headQty, setHeadQty] = useState<Record<string, string>>({});
+  const [qrQty, setQrQty] = useState<Record<string, string>>({});
+  const [qrSel, setQrSel] = useState<Set<string>>(new Set());
 
   const [kindKey, id] = scope.split(':');
   const inScope = (it: OrderItem) =>
@@ -46,6 +48,12 @@ export function Approvals() {
   const bounced = all.filter((it) => it.status === 'revision_requested' && it.revision_to === 'approver');
   const pendingAll = all.filter((it) => it.status === 'pending');
   const sent = all.filter((it) => it.status === 'revision_requested' && it.revision_to === 'requester');
+  // 견적 확인: 행정이 견적가를 보내 다시 확인을 요청한 품목
+  const qr = all.filter((it) => it.qr_state === 'requested' && (it.status === 'quote_wait' || it.status === 'quoting'));
+  const qrQ = (it: OrderItem) => { const v = Number(qrQty[it.id] ?? it.quantity); return Number.isFinite(v) && v > 0 ? v : it.quantity; };
+  const qrAmt = (it: OrderItem) => (it.unit_price ?? 0) * qrQ(it);
+  const qrDelta = sum(qr.map((it) => (it.unit_price ?? 0) * (qrQ(it) - it.quantity)));
+  const qrPicked = qr.filter((it) => qrSel.has(it.id));
   const done = all.filter((it) => !['pending', 'revision_requested', 'cart'].includes(it.status) && it.approver_id);
   // 동장: 팀장이 승인한 개인물품 중 내 사이트로 배송되는 견적 단계 품목
   const headSite = kindKey === 'head' || kindKey === 'mgr' ? (s.headSiteIds.includes(id) ? id : '') : '';
@@ -134,6 +142,24 @@ export function Approvals() {
       run: (r) => act('head.reject', { id: it.id, reason: r.reason, email: r.email }, '반려했습니다'),
     });
 
+  const qrLine = (it: OrderItem) => `${it.product_name} — ${name(it.requester_id)} · ${it.vendor_name || '업체 미정'} ${won(it.unit_price)} × ${qrQ(it)}${qrQ(it) !== it.quantity ? ` (수량 ${it.quantity} → ${qrQ(it)})` : ''} = ${won(qrAmt(it))}`;
+  const quoteApprove = (xs: OrderItem[]) => confirm({
+    title: xs.length > 1 ? `견적 ${xs.length}건을 승인할까요?` : '이 견적으로 주문해도 될까요?',
+    wide: xs.length > 5,
+    lines: [...xs.map(qrLine), `합계 ${won(sum(xs.map(qrAmt)))} · 승인하면 행정담당자가 이 수량 · 금액으로 주문합니다.`],
+    email: { event: 'quote_review', preview: { event: 'quote_ok', ids: xs.map((x) => x.id) } },
+    run: (r) => act('approval.quoteApprove', { lines: xs.map((it) => ({ id: it.id, quantity: qrQ(it) !== it.quantity ? qrQ(it) : undefined })), email: r.email }, `견적 ${xs.length}건을 승인했습니다`).then(() => { setQrSel(new Set()); setQrQty({}); }),
+  });
+  const quoteReject = (xs: OrderItem[]) => confirm({
+    title: xs.length > 1 ? `견적 ${xs.length}건을 반려할까요?` : '이 견적을 보고 반려할까요?',
+    wide: xs.length > 5,
+    lines: [...xs.map(qrLine), '이번 주문에서 빠지고 신청자와 행정담당자에게 알립니다.'],
+    irreversible: true,
+    reason: { label: '반려 사유', required: true, quick: 'order_approval', placeholder: '예: 견적가가 너무 높습니다. 다음 차수에 다시 요청해 주세요.' },
+    email: { event: 'quote_review', preview: { event: 'quote_reject', ids: xs.map((x) => x.id) } },
+    run: (r) => act('approval.quoteReject', { ids: xs.map((x) => x.id), reason: r.reason, email: r.email }, '반려했습니다').then(() => setQrSel(new Set())),
+  });
+
   if (!scopes.length) return <div className="empty"><b>승인 범위가 없습니다</b>팀장 · 공용물품 관리자 · 동장으로 지정되면 이 화면을 쓸 수 있습니다.</div>;
 
   return (
@@ -163,7 +189,7 @@ export function Approvals() {
 
       <div className="row between">
         <div className="seg" role="tablist">
-          {([['pending', `승인 대기 ${pendingAll.length}`], ['bounced', `반송 ${bounced.length}`], ['sent', '수정 요청 보냄'], ['done', '처리 완료']] as const).map(([k, l]) => (
+          {([['pending', `승인 대기 ${pendingAll.length}`], ['quote', `견적 확인 ${qr.length}`], ['bounced', `반송 ${bounced.length}`], ['sent', '수정 요청 보냄'], ['done', '처리 완료']] as const).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}</button>
           ))}
         </div>
@@ -176,8 +202,63 @@ export function Approvals() {
       </div>
 
       {/* 이번 달 금액: 팀장은 그 팀, 공용물품 관리자 · 동장은 그 사이트 (승인 대기 포함) */}
-      {scope.startsWith('lead:') && <BudgetLine kind="team" id={scope.slice(5)} />}
-      {(scope.startsWith('mgr:') || scope.startsWith('head:')) && <BudgetLine kind="site" id={scope.split(':')[1]} />}
+      {scope.startsWith('lead:') && <BudgetLine kind="team" id={scope.slice(5)} extra={tab === 'quote' ? qrDelta : 0} extraLabel="수량 조정" />}
+      {(scope.startsWith('mgr:') || scope.startsWith('head:')) && <BudgetLine kind="site" id={scope.split(':')[1]} extra={tab === 'quote' ? qrDelta : 0} extraLabel="수량 조정" />}
+      {tab === 'pending' && qr.length > 0 && (
+        <div className="note row between" style={{ background: '#FFF8E6', borderColor: '#F1D9A6' }}>
+          <span>행정담당자가 견적 금액 확인을 요청한 품목이 <b>{qr.length}건</b> 있습니다.</span>
+          <button className="btn outline sm" onClick={() => setTab('quote')}>견적 확인으로 가기</button>
+        </div>
+      )}
+      {tab === 'quote' && (
+        <section className="card clip">
+          <div className="card-head">
+            <div className="col" style={{ gap: 2 }}>
+              <h2>견적 확인</h2>
+              <span className="small muted">행정담당자가 받은 견적입니다. 견적가를 보고 그대로 승인하거나, 수량을 고쳐 승인하거나, 반려할 수 있습니다. 위 금액 줄에 이번 달 팀 합계와 예산이 보입니다.</span>
+            </div>
+            <div className="row">
+              <label className="check"><input type="checkbox" checked={qr.length > 0 && qrPicked.length === qr.length} onChange={(e) => setQrSel(e.target.checked ? new Set(qr.map((x) => x.id)) : new Set())} />모두 선택</label>
+              <button className="btn primary sm" disabled={!qrPicked.length} onClick={() => quoteApprove(qrPicked)}>선택 항목 승인</button>
+              <button className="btn danger-outline sm" disabled={!qrPicked.length} onClick={() => quoteReject(qrPicked)}>선택 항목 반려</button>
+            </div>
+          </div>
+          <div className="tbl-wrap">
+            <table className="tbl" style={{ minWidth: 1080 }}>
+              <thead><tr><th style={{ width: 40 }}></th><th>품목</th><th>신청자</th><th>견적 업체 · 납기</th><th className="right">기준 단가 → 견적 단가</th><th className="right">수량</th><th className="right">견적 금액</th><th>처리</th></tr></thead>
+              <tbody>
+                {qr.map((it) => {
+                  const diff = it.ref_price && it.unit_price !== null ? Math.round(((it.unit_price - it.ref_price) / it.ref_price) * 100) : null;
+                  return (
+                    <tr key={it.id} className={qrSel.has(it.id) ? 'sel' : ''}>
+                      <td><input type="checkbox" aria-label={`${it.product_name} 선택`} checked={qrSel.has(it.id)} onChange={() => setQrSel((x) => { const n = new Set(x); n.has(it.id) ? n.delete(it.id) : n.add(it.id); return n; })} style={{ width: 18, height: 18 }} /></td>
+                      <td style={{ maxWidth: 320 }}>
+                        <Kind kind={it.kind} suffix={it.kind === 'common' ? siteName(it.site_id) : teamName(it.team_id)} />
+                        <div className="name"><button className="link-btn" style={{ color: '#141A2E', textDecoration: 'none', fontWeight: 600, textAlign: 'left' }} onClick={() => openDrawer(it.id)}>{it.product_name}</button></div>
+                        <div className="sub"><span className="mono">{it.cat_no || 'Cat# 없음'}</span> · {[it.brand, it.size].filter(Boolean).join(' · ')}</div>
+                        {it.qr_note && <div className="sub" style={{ color: '#7A4D00' }}>행정: “{it.qr_note}”</div>}
+                      </td>
+                      <td>{name(it.requester_id)}<div className="sub">{mmdd(it.requested_at)} 신청</div></td>
+                      <td><b>{it.vendor_name || '업체 미정'}</b>{it.lead_time && <div className="sub">납기 {it.lead_time}</div>}</td>
+                      <td className="right"><span className="muted mono">{it.ref_price !== null ? won(it.ref_price) : '—'}</span> → <b className="mono">{won(it.unit_price)}</b>
+                        {diff !== null && diff !== 0 && <div className="sub" style={{ color: diff > 0 ? '#B42318' : '#2E7D4F' }}>{diff > 0 ? `${diff}% 비쌈` : `${-diff}% 쌈`}</div>}</td>
+                      <td className="right"><input className="input sm num" style={{ width: 76 }} type="number" min={1} aria-label="수량" value={qrQty[it.id] ?? it.quantity} onChange={(e) => setQrQty({ ...qrQty, [it.id]: e.target.value })} />
+                        {qrQ(it) !== it.quantity && <div className="sub">요청 {it.quantity}</div>}</td>
+                      <td className="num bold">{won(qrAmt(it))}</td>
+                      <td className="nowrap"><div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                        <button className="btn primary sm" onClick={() => quoteApprove([it])}>{qrQ(it) !== it.quantity ? '수량 고쳐 승인' : '승인'}</button>
+                        <button className="btn danger-outline sm" onClick={() => quoteReject([it])}>반려</button>
+                      </div></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {q.data && qr.length === 0 && <div className="empty"><b>견적 확인을 기다리는 품목이 없습니다</b>행정담당자가 견적 확인을 요청하면 여기에 보입니다.</div>}
+            {qr.length > 0 && <div className="row between" style={{ padding: '12px 16px' }}><span className="small muted">견적 합계</span><b className="mono">{won(sum(qr.map(qrAmt)))}</b></div>}
+          </div>
+        </section>
+      )}
       {(tab === 'bounced' || (tab === 'pending' && bounced.length > 0)) && bounced.length > 0 && (
         <section className="card pad col" style={{ gap: 14, borderColor: '#E2BFD9' }}>
           <div className="row"><StatusChip status="revision_requested" /><b>행정담당자가 돌려보낸 품목 {bounced.length}건</b></div>
@@ -202,7 +283,7 @@ export function Approvals() {
         </section>
       )}
 
-      {tab !== 'bounced' && (
+      {tab !== 'bounced' && tab !== 'quote' && (
         <>
           <div className="card pad col" style={{ gap: 14 }}>
             <div className="row" style={{ alignItems: 'flex-end' }}>

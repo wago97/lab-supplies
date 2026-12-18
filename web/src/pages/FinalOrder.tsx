@@ -1,5 +1,5 @@
 // ④ 최종 주문장 (행정담당자): 업체 열 · 견적 입력과 수정 · 견적서 엑셀 반영 · 업체 확정 · 발주 리스트 엑셀 · 주문 처리
-import { BudgetTable } from '../components/TeamMonth';
+import { BudgetChips, BudgetTable, budgetText, useBudgetFor } from '../components/TeamMonth';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -62,7 +62,7 @@ export function FinalOrder() {
   const colName = (n: number) => cols.find((c) => c.column_no === n)?.vendor_name || '';
   const quoteOf = (it: OrderItem, n: number) => quotes.find((x) => x.item_id === it.id && x.column_no === n);
   const active = items.filter((i) => i.status === 'quote_wait' || i.status === 'quoting');
-  const returned = items.filter((i) => i.admin_return_mode || i.head_action === 'reject');
+  const returned = items.filter((i) => i.admin_return_mode || i.head_action === 'reject' || (i.status === 'rejected' && !!i.qr_by));
   const roundName = me.rounds.find((r) => r.id === roundId)?.name || '다음 차수(미정)';
 
   // 예전 데이터처럼 품목 번호가 없는 품목에는 번호를 붙인다 (견적서 엑셀 · 발주 리스트의 기준)
@@ -83,6 +83,13 @@ export function FinalOrder() {
   const requesters = Array.from(new Set(items.map((i) => i.requester_id)));
   const ready = active.filter((i) => i.vendor_name && i.unit_price !== null);
   const selReady = ready.filter((i) => sel.has(i.id));
+  // 견적 확인(승인자 재승인): 기다리는 품목은 주문에서 뺀다
+  const selOrder = selReady.filter((i) => i.qr_state !== 'requested');
+  const selWaiting = selReady.filter((i) => i.qr_state === 'requested');
+  const qrChanged = (i: OrderItem) => i.qr_state === 'approved' && i.qr_amount !== null && i.unit_price !== null && i.qr_amount !== i.unit_price * i.quantity;
+  const budgetFor = useBudgetFor();
+  const amt = (i: OrderItem) => ({ kind: i.kind, team_id: i.team_id, site_id: i.site_id, amount: (i.unit_price ?? 0) * i.quantity });
+  const selBudget = budgetFor((selReady.length ? selReady : ready).map(amt));
   const quoted = active.filter((i) => quotes.some((x) => x.item_id === i.id && x.unit_price !== null) || i.unit_price !== null).length;
   const confirmedTotal = sum(items.filter((i) => i.unit_price !== null && ['quote_wait', 'quoting', 'ordered', 'received'].includes(i.status)).map((i) => i.unit_price! * i.quantity));
   const filtersOn = !!(kind || fSite || fTeam || fStatus || fWho || term);
@@ -133,13 +140,34 @@ export function FinalOrder() {
 
   const orderDialog = () =>
     confirm({
-      title: `선택한 ${selReady.length}건을 주문 처리할까요?`,
-      wide: selReady.length > 5,
-      lines: [`업체 확정 품목 ${selReady.length}건 · 합계 ${won(sum(selReady.map((i) => i.unit_price! * i.quantity)))}`, ...selReady.map((i) => `· ${i.item_no} ${i.product_name} × ${i.quantity} — ${i.vendor_name} ${won(i.unit_price! * i.quantity)}`),
+      title: `선택한 ${selOrder.length}건을 주문 처리할까요?`,
+      wide: selOrder.length > 5,
+      warn: [selWaiting.length ? `승인자 견적 확인을 기다리는 ${selWaiting.length}건은 빼고 주문합니다.` : '', ...budgetFor(selOrder.map(amt)).filter((b) => b.over).map((b) => `${b.label} 이번 달 예산을 ${won(b.sum - b.budget!)} 넘습니다.`)].filter(Boolean).join(' ') || undefined,
+      lines: [`업체 확정 품목 ${selOrder.length}건 · 합계 ${won(sum(selOrder.map((i) => i.unit_price! * i.quantity)))}`, ...selOrder.map((i) => `· ${i.item_no} ${i.product_name} × ${i.quantity} — ${i.vendor_name} ${won(i.unit_price! * i.quantity)}${i.qr_state === 'approved' ? ' · 승인자 견적 확인함' : ''}${qrChanged(i) ? ' (확인 뒤 금액 바뀜)' : ''}`),
+        '— 이번 달 팀 · 사이트 예산 (진행 중 · 승인 대기 포함) —', ...budgetFor(selOrder.map(amt)).map(budgetText),
         `주문일 ${orderDate}로 기록됩니다.`, '입고 대기 목록으로 넘어가고, 주문자의 홈 알림에 표시됩니다.', '발주 리스트 엑셀은 주문 처리 뒤 ‘발주 리스트 엑셀 받기’에서 받을 수 있습니다.'],
       irreversible: true,
-      email: { event: 'ordered', preview: { event: 'ordered', ids: selReady.map((i) => i.id) }, to: `주문자 ${Array.from(new Set(selReady.map((i) => name(i.requester_id)))).join(' · ')}` },
-      run: (r) => act('final.order', { ids: selReady.map((i) => i.id), ordered_at: orderDate, email: r.email }, `${selReady.length}건 주문 처리했습니다`).then(() => setSel(new Set())),
+      email: { event: 'ordered', preview: { event: 'ordered', ids: selOrder.map((i) => i.id) }, to: `주문자 ${Array.from(new Set(selOrder.map((i) => name(i.requester_id)))).join(' · ')}` },
+      run: (r) => act('final.order', { ids: selOrder.map((i) => i.id), ordered_at: orderDate, email: r.email }, `${selOrder.length}건 주문 처리했습니다`).then(() => setSel(new Set())),
+    });
+
+  const approverText = (i: OrderItem) => i.kind === 'personal' ? `${teamName(i.team_id)} 팀장` : `${siteName(i.site_id)} 공용물품 관리자 · 동장`;
+  const reviewDialog = () =>
+    confirm({
+      title: `선택한 ${selReady.length}건의 견적 확인을 요청할까요?`,
+      wide: selReady.length > 5,
+      lines: [...selReady.map((i) => `· ${i.item_no} ${i.product_name} × ${i.quantity} — ${i.vendor_name} ${won(i.unit_price)} = ${won(i.unit_price! * i.quantity)} → ${approverText(i)}`),
+        '승인자 승인함의 ‘견적 확인’ 탭에 올라갑니다. 승인자는 견적가를 보고 승인 · 수량 조정 · 반려할 수 있습니다.', '확인을 받기 전에는 주문 처리할 수 없습니다.',
+        '— 이번 달 팀 · 사이트 예산 —', ...budgetFor(selReady.map(amt)).map(budgetText)],
+      reason: { label: '승인자에게 남길 말 · 선택', placeholder: '예: 지난 주문보다 20% 올랐습니다. 수량을 줄일지 확인해 주세요.' },
+      email: { event: 'quote_review', preview: { event: 'quote_review', ids: selReady.map((i) => i.id) }, to: Array.from(new Set(selReady.map(approverText))).join(' · ') },
+      run: (r) => act('final.requestReview', { ids: selReady.map((i) => i.id), note: r.reason, email: r.email }, `${selReady.length}건 견적 확인을 요청했습니다`).then(() => setSel(new Set())),
+    });
+  const cancelReview = () =>
+    confirm({
+      title: `견적 확인 요청 ${selWaiting.length}건을 거둘까요?`,
+      lines: selWaiting.map((i) => `· ${i.item_no} ${i.product_name}`),
+      run: () => act('final.cancelReview', { ids: selWaiting.map((i) => i.id) }, '요청을 거뒀습니다').then(() => setSel(new Set())),
     });
 
   const editedNote = (it: OrderItem) => {
@@ -174,7 +202,7 @@ export function FinalOrder() {
       {panel === 'import' && <ImportPanel roundId={roundId} items={items} quotes={quotes} colNos={colNos} colName={colName} onClose={() => setPanel('')} onDone={(msg) => { setImportDone(msg); setPanel(''); }} />}
       {panel === 'po' && <PoPanel vendors={vendors} active={active} returned={returned} file={poFile} onClose={() => setPanel('')} onDownload={downloadPo} />}
 
-      <details className="card" style={{ padding: 0 }}>
+      <details className="card" style={{ padding: 0 }} open>
         <summary style={{ cursor: 'pointer', padding: '14px 24px', fontWeight: 700 }}>팀별 · 공용물품 이번 달 주문 금액과 예산 보기</summary>
         <BudgetTable />
       </details>
@@ -250,6 +278,9 @@ export function FinalOrder() {
                         {it.requester_id === it.approver_id && <Tag bg="#E7ECF7" fg="#001871">본인 승인</Tag>}
                         {it.acted_for && <Tag bg="#F9F5EC" fg="#5C4425">대리 승인 · {name(it.approver_id)} ({name(it.acted_for)} 대신)</Tag>}
                       </div>
+                      {it.qr_state === 'requested' && (it.status === 'quote_wait' || it.status === 'quoting') && <span className="tag5" style={{ background: '#FFF4D6', border: '1px solid #EFD58F', color: '#7A4D00', marginTop: 2 }}>승인자 견적 확인 대기 · {mmdd(it.qr_at)} 요청</span>}
+                      {it.status === 'rejected' && it.qr_by && <span className="tag5" style={{ background: '#FDECEA', border: '1px solid #F3C7C1', color: '#8A1C12', marginTop: 2 }}>{name(it.qr_by)} 견적 보고 반려 · {mmdd(it.qr_at)} · “{it.decision_reason}”</span>}
+                      {it.qr_state === 'approved' && it.status !== 'rejected' && <span className="tag5" style={{ background: qrChanged(it) ? '#FDECEA' : '#E8F4EC', border: `1px solid ${qrChanged(it) ? '#F3C7C1' : '#BFDCC8'}`, color: qrChanged(it) ? '#8A1C12' : '#1E5C35', marginTop: 2 }}>{name(it.qr_by)} 견적 확인 · {mmdd(it.qr_at)}{it.qr_from_qty !== null ? ` · 수량 ${it.qr_from_qty} → ${it.quantity}` : ''}{qrChanged(it) ? ' · 그 뒤 금액이 바뀜, 다시 요청하세요' : ''}</span>}
                       {it.head_action && <span className="tag5" style={{ background: '#F9F5EC', border: '1px solid #E6D9BC', color: '#5C4425', marginTop: 2 }}>{siteName(it.site_id)} 동장이 {it.head_action === 'edit' ? `수량 조정 · ${it.head_from_qty} → ${it.quantity}` : '반려'} · {mmdd(it.head_at)}</span>}
                       <div className="row small" style={{ gap: 6, marginTop: 4 }}><SourceChip source={it.ref_source} /><b className="mono">{it.ref_price !== null ? won(it.ref_price) : ''}</b><span className="muted">{it.ref_price === null ? '기준 금액 없음 · 견적을 받아 입력' : ''}</span></div>
                       {it.note && <span className="tag5" style={{ background: '#F3EEE3', color: '#5C4425', marginTop: 2 }}>💬 {it.note}</span>}
@@ -333,11 +364,15 @@ export function FinalOrder() {
         </section>
         <section className="col" style={{ gap: 12, flex: '1 1 320px', background: '#001871', color: '#fff', borderRadius: 16, padding: 24 }}>
           <h2 style={{ color: '#fff' }}>주문 처리</h2>
+          <div style={{ background: '#fff', borderRadius: 10, padding: 8 }}><div className="small bold" style={{ color: '#001871', margin: '0 0 4px 2px' }}>{selReady.length ? '선택한 품목' : '확정 품목 전체'}의 팀 · 사이트 이번 달 예산</div><BudgetChips rows={selBudget} /></div>
+          <p className="small" style={{ margin: 0, color: '#D3DAF0' }}>견적가를 승인자(팀장 · 공용물품 관리자)에게 다시 확인받으려면 품목을 골라 ‘견적 확인 요청’을 누르세요. 승인자가 승인 · 수량 조정 · 반려하면 여기에 표시됩니다.</p>
           <p className="small" style={{ margin: 0, color: '#D3DAF0' }}>선택한 {selReady.length}건을 확정 업체로 주문합니다. 주문일이 기록되고 입고 대기 목록으로 넘어갑니다. 주문자에게는 홈 알림으로 알리고, 이메일은 확인 창에서 고를 때만 보냅니다. (확정된 품목 {ready.length}건)</p>
           <label className="field" style={{ maxWidth: 220 }}><span className="lbl" style={{ color: '#D3DAF0' }}>주문일</span><input className="input" type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} style={{ background: '#0D2580', borderColor: '#3A4F9A', color: '#fff' }} /></label>
           <div className="row">
             <button className="btn sm" style={{ background: 'transparent', border: '1px solid #3A4F9A', color: '#D3DAF0' }} disabled={!ready.length} onClick={() => setSel(new Set(ready.map((i) => i.id)))}>확정 품목 모두 고르기</button>
-            <button className="btn" style={{ background: '#fff', color: '#001871' }} disabled={!selReady.length} onClick={orderDialog}>선택 {selReady.length}건 주문 처리</button>
+            <button className="btn sm" style={{ background: 'transparent', border: '1px solid #EFD58F', color: '#FFE7A8' }} disabled={!selReady.length} onClick={reviewDialog}>선택 {selReady.length}건 견적 확인 요청</button>
+            {selWaiting.length > 0 && <button className="btn sm" style={{ background: 'transparent', border: '1px solid #3A4F9A', color: '#D3DAF0' }} onClick={cancelReview}>확인 요청 거두기 {selWaiting.length}</button>}
+            <button className="btn" style={{ background: '#fff', color: '#001871' }} disabled={!selOrder.length} onClick={orderDialog}>선택 {selOrder.length}건 주문 처리</button>
           </div>
         </section>
       </div>

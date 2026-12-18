@@ -45,6 +45,7 @@ export function todo(ctx: Ctx) {
   const me = ctx.user.id;
   const mine = items.filter((i) => i.requester_id === me);
   const approvalItems = items.filter((it) => approvalRole(s, it) !== null);
+  const qrWaiting = (it: OrderItem) => it.qr_state === 'requested' && (it.status === 'quote_wait' || it.status === 'quoting');
   const recv = items.filter((it) => it.status === 'ordered' && canReceive(s, it));
   const since = kstDate(new Date(ctx.now.getTime() - 14 * 86400_000));
   const myRejectedStorage = ctx.db.all('storage_requests').filter((r) => r.requester_id === me && r.status === 'rejected' && (r.decided_at || '').slice(0, 10) >= since);
@@ -67,7 +68,8 @@ export function todo(ctx: Ctx) {
     roundDeadline: cur?.deadline_at || '',
     storageRejected: { cell: myRejectedStorage.filter((r) => r.target === 'cell').length, ecoli: myRejectedStorage.filter((r) => r.target === 'ecoli').length },
     // 승인 역할
-    approvals: approvalItems.filter((i) => i.status === 'pending').length + approvalItems.filter(isBounced).length,
+    approvals: approvalItems.filter((i) => i.status === 'pending').length + approvalItems.filter(isBounced).length + approvalItems.filter(qrWaiting).length,
+    approvalsQuote: approvalItems.filter(qrWaiting).length,
     approvalsPending: approvalItems.filter((i) => i.status === 'pending').length,
     approvalsBounced: approvalItems.filter(isBounced).length,
     approvalsOldest: pendingOldest,

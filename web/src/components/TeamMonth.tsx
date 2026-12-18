@@ -16,7 +16,7 @@ const thisMonth = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(
 const shift = (m: string, d: number) => { const [y, mo] = m.split('-').map(Number); const t = new Date(Date.UTC(y, mo - 1 + d, 1)); return t.toISOString().slice(0, 7); };
 export const useTeamMonth = (month = thisMonth()) => useQuery({ queryKey: ['teamMonth', month], queryFn: () => api<TeamMonthData>('teamMonth', { month }) });
 
-const total = (s: Sum) => s.ordered + s.planned + s.pending;
+export const total = (s: Sum) => s.ordered + s.planned + s.pending;
 const mk = (m: string) => `${Number(m.slice(5, 7))}월`;
 
 /** 한 줄 요약: '이번 달 CGT · 주문 ₩ + 진행 중 ₩ + 승인 대기 ₩ = ₩ / 예산 ₩ · 남은 ₩' (extra: 지금 담거나 승인하려는 금액) */
@@ -32,7 +32,7 @@ export function BudgetLine({ kind, id, extra, extraLabel }: { kind: 'team' | 'si
     <div className="row" style={{ gap: 8, flexWrap: 'wrap', padding: '10px 14px', borderRadius: 10, background: over ? '#FDECEA' : '#F7F9FD', border: `1px solid ${over ? '#F3C7C1' : '#DCE3F2'}`, color: over ? '#8A1C12' : '#2A3A6E', fontSize: 14 }}>
       <b>{mk(q.data!.month)} {kind === 'team' ? `${row.name} 팀` : `${row.name} 공용물품`}</b>
       <span>주문 {won(row.ordered)} + 진행 중 {won(row.planned)} + 승인 대기 {won(row.pending)} = <b>{won(sum)}</b></span>
-      {!!extra && <span>· {extraLabel || '이번 요청'} +{won(extra)} → <b>{won(after)}</b></span>}
+      {!!extra && <span>· {extraLabel || '이번 요청'} {extra > 0 ? '+' : '−'}{won(Math.abs(extra))} → <b>{won(after)}</b></span>}
       {row.budget !== null
         ? <span>· 예산 {won(row.budget)} · <b>{over ? `${won(-left!)} 초과` : `남은 ${won(left!)}`}</b></span>
         : <span className="muted">· 예산 미설정</span>}
@@ -93,5 +93,36 @@ export function BudgetTable() {
         </div>
       )}
     </section>
+  );
+}
+
+/** 고른 품목이 속한 팀(개인물품) · 사이트(공용물품)의 이번 달 합계와 예산: 행정이 주문 전에 본다 */
+export function useBudgetFor() {
+  const q = useTeamMonth();
+  return (xs: { kind: 'common' | 'personal'; team_id: string; site_id: string; amount?: number }[]) => {
+    const d = q.data;
+    if (!d) return [] as { key: string; label: string; sel: number; sum: number; budget: number | null; over: boolean }[];
+    const m = new Map<string, number>();
+    for (const x of xs) { const k = x.kind === 'personal' ? `t:${x.team_id}` : `s:${x.site_id}`; m.set(k, (m.get(k) || 0) + (x.amount || 0)); }
+    return Array.from(m.entries()).map(([k, sel]) => {
+      const row = k.startsWith('t:') ? d.teams.find((t) => t.team_id === k.slice(2)) : d.sites.find((s) => s.site_id === k.slice(2));
+      const sum = row ? total(row) : 0;
+      const budget = row?.budget ?? null;
+      return { key: k, label: row ? (k.startsWith('t:') ? `${row.name} 팀` : `${row.name} 공용물품`) : '알 수 없음', sel, sum, budget, over: budget !== null && sum > budget };
+    });
+  };
+}
+export const budgetText = (b: { label: string; sel: number; sum: number; budget: number | null; over: boolean }) =>
+  `${b.label}: 이번 선택 ${won(b.sel)} · 이번 달 합계 ${won(b.sum)}${b.budget !== null ? ` / 예산 ${won(b.budget)} · ${b.over ? `${won(b.sum - b.budget)} 초과` : `남은 ${won(b.budget - b.sum)}`}` : ' · 예산 미설정'}`;
+
+/** 주문 처리 전 예산 칩 */
+export function BudgetChips({ rows }: { rows: ReturnType<ReturnType<typeof useBudgetFor>> }) {
+  if (!rows.length) return null;
+  return (
+    <div className="col" style={{ gap: 4 }}>
+      {rows.map((b) => (
+        <div key={b.key} className="small" style={{ padding: '6px 10px', borderRadius: 8, background: b.over ? '#FDECEA' : '#F7F9FD', color: b.over ? '#8A1C12' : '#2A3A6E', border: `1px solid ${b.over ? '#F3C7C1' : '#DCE3F2'}` }}>{budgetText(b)}</div>
+      ))}
+    </div>
   );
 }

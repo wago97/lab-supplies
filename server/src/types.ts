@@ -44,6 +44,8 @@ export interface OrderItem {
   lead_time: string; ordered_at: string; received_qty: number; received_at: string; receiver_id: string;
   inventory_item_id: string; issue_flag: IssueFlag; updated_at: string;
   item_no: string; receive_closed: boolean; expected_on: string; acted_for: string; vendor_manual: boolean;
+  /** 견적 확인(재승인): '' · requested(승인자 확인 대기) · approved */
+  qr_state: '' | 'requested' | 'approved'; qr_amount: number | null; qr_at: string; qr_by: string; qr_note: string; qr_from_qty: number | null;
 }
 
 export interface Quote {
@@ -76,7 +78,7 @@ export interface InboxRow { id: string; user_id: string; kind: string; title: st
 
 // 이메일을 보낼 수 있는 이벤트 (설정의 '이메일 기본값')
 export type EmailEvent =
-  | 'submit' | 'approve' | 'revise' | 'reject' | 'admin_return' | 'head_change' | 'ordered' | 'received' | 'storage' | 'delegate';
+  | 'submit' | 'approve' | 'revise' | 'reject' | 'admin_return' | 'head_change' | 'ordered' | 'received' | 'storage' | 'delegate' | 'quote_review';
 
 export interface ApprovalDelegate {
   id: string; approver_id: string; delegate_id: string; starts_on: string; ends_on: string; note: string;
@@ -169,7 +171,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // 이메일은 고를 때만 (확인 창의 체크박스는 매번 꺼진 상태로 시작)
   email_defaults: {
     submit: false, approve: false, revise: false, reject: false, admin_return: false,
-    head_change: false, ordered: false, received: false, storage: false, delegate: false,
+    head_change: false, ordered: false, received: false, storage: false, delegate: false, quote_review: false,
   },
 };
 
