@@ -199,6 +199,36 @@ export function logExport(ctx: Ctx, p: any) {
  *  - 진행 중: 승인 뒤 견적 · 주문 전 품목의 예상 금액 (기준 금액 × 수량) — 이번 달 화면에서만
  *  - 승인 대기: 아직 승인 전인 품목의 예상 금액 — 이번 달 화면에서만
  *  공용물품은 팀 합계에서 빼고 따로 더한다 */
+/** 한 품목이 그달 금액의 어느 칸(주문 완료 · 진행 중 · 승인 대기)에 얼마로 들어가는가 */
+function monthBucket(it: OrderItem, month: string, isNow: boolean): { bucket: 'ordered' | 'planned' | 'pending'; amount: number; estimate: boolean } | null {
+  const est = (it.ref_price ?? 0) * it.quantity;
+  if ((it.status === 'ordered' || it.status === 'received') && (it.ordered_at || '').slice(0, 7) === month)
+    return { bucket: 'ordered', amount: it.amount ?? (it.unit_price ?? 0) * it.quantity, estimate: false };
+  if (isNow && (it.status === 'quote_wait' || it.status === 'quoting'))
+    return it.unit_price != null ? { bucket: 'planned', amount: it.unit_price * it.quantity, estimate: false } : { bucket: 'planned', amount: est, estimate: true };
+  if (isNow && it.status === 'pending') return { bucket: 'pending', amount: est, estimate: true };
+  return null;
+}
+
+/** 팀 · 사이트 한 달 금액의 품목 목록 (표의 금액을 누르면 보인다) */
+export function teamMonthItems(ctx: Ctx, p: any) {
+  const thisMonth = kstDate(ctx.now).slice(0, 7);
+  const month = /^\d{4}-\d{2}$/.test(String(p?.month || '')) ? String(p.month) : thisMonth;
+  const isNow = month === thisMonth;
+  const kind = p?.kind === 'site' ? 'site' : 'team';
+  const id = String(p?.id || '');
+  const items = itemsWithRef(ctx, ctx.db.all('order_items').filter((it) => kind === 'team' ? it.kind === 'personal' && it.team_id === id : it.kind === 'common' && it.site_id === id));
+  const rows = items.map((it) => ({ it, b: monthBucket(it, month, isNow) })).filter((x) => x.b)
+    .map(({ it, b }) => ({
+      id: it.id, product_name: it.product_name, cat_no: it.cat_no, size: it.size, quantity: it.quantity, requester_id: it.requester_id, status: it.status,
+      vendor_name: it.vendor_name, unit_price: it.unit_price, ref_price: it.ref_price, ordered_at: it.ordered_at, lead_time: it.lead_time,
+      expected_on: expectedOf(it), item_no: it.item_no, round_id: it.round_id, requested_at: it.requested_at, qr_state: it.qr_state,
+      bucket: b!.bucket, amount: b!.amount, estimate: b!.estimate,
+    }))
+    .sort((a, b) => (b.ordered_at || b.requested_at || '').localeCompare(a.ordered_at || a.requested_at || ''));
+  return { month, items: rows };
+}
+
 export function teamMonth(ctx: Ctx, p: any) {
   const thisMonth = kstDate(ctx.now).slice(0, 7);
   const month = /^\d{4}-\d{2}$/.test(String(p?.month || '')) ? String(p.month) : thisMonth;
@@ -212,17 +242,10 @@ export function teamMonth(ctx: Ctx, p: any) {
   for (const it of items) {
     if (it.kind !== 'common' && !it.team_id) continue;
     const bucket = it.kind === 'common' ? (sites.get(it.site_id) || (sites.set(it.site_id, zero()), sites.get(it.site_id)!)) : (teams.get(it.team_id) || (teams.set(it.team_id, zero()), teams.get(it.team_id)!));
-    const est = (it.ref_price ?? 0) * it.quantity;
-    if ((it.status === 'ordered' || it.status === 'received') && (it.ordered_at || '').slice(0, 7) === month) {
-      bucket.ordered += it.amount ?? (it.unit_price ?? 0) * it.quantity;
-      bucket.count++;
-    } else if (isNow && (it.status === 'quote_wait' || it.status === 'quoting')) {
-      bucket.planned += it.unit_price != null ? it.unit_price * it.quantity : est;
-      bucket.count++;
-    } else if (isNow && it.status === 'pending') {
-      bucket.pending += est;
-      bucket.count++;
-    }
+    const b = monthBucket(it, month, isNow);
+    if (!b) continue;
+    bucket[b.bucket] += b.amount;
+    bucket.count++;
   }
   return {
     month, isNow,

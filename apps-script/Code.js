@@ -1380,6 +1380,31 @@ ${ctx.appUrl}` });
     return { items: done, ...sent };
   }
 
+  // server/src/domain/lead.ts
+  function parseLeadDays(v) {
+    if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+    const t = String(v != null ? v : "").toLowerCase().replace(/\s+/g, "");
+    if (!t) return null;
+    const KO = { 한: 1, 하: 1, 두: 2, 세: 3, 석: 3, 네: 4, 넉: 4, 다섯: 5, 여섯: 6 };
+    const n = (x) => {
+      var _a;
+      return /^\d+$/.test(x) ? Number(x) : (_a = KO[x]) != null ? _a : NaN;
+    };
+    const num2 = "(\\d{1,3}|한|하|두|세|석|네|넉|다섯|여섯)";
+    const range = `${num2}(?:[-~∼]${num2})?`;
+    let m = new RegExp(`${range}(?:개월|달|months?)`).exec(t);
+    if (m) return n(m[2] || m[1]) * 31;
+    m = new RegExp(`${range}(?:주일?|weeks?|wks?)`).exec(t);
+    if (m) return n(m[2] || m[1]) * 7;
+    if (/일주일/.test(t)) return 7;
+    m = new RegExp(`${range}(?:영업일|일|days?|d)(?![a-z])`).exec(t);
+    if (m) return n(m[2] || m[1]);
+    if (/^\d{1,3}$/.test(t)) return Number(t);
+    if (/주문불가|판매불가|단종|품절/.test(t)) return null;
+    if (/재고(유|有|있|-유|o)|국내재고|instock|당일|익일/.test(t)) return /익일/.test(t) ? 1 : 3;
+    return null;
+  }
+
   // server/src/handlers/finalOrder.ts
   function get(ctx, p) {
     var _a;
@@ -1431,29 +1456,6 @@ ${ctx.appUrl}` });
     if (col) ctx.db.update("round_vendor_columns", col.id, { vendor_name: "" });
     audit(ctx, "round", roundId, "column_clear", String(colNo), `${gone}칸`);
     return { cleared: gone };
-  }
-  function parseLeadDays(v) {
-    if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
-    const t = String(v != null ? v : "").toLowerCase().replace(/\s+/g, "");
-    if (!t) return null;
-    const KO = { 한: 1, 하: 1, 두: 2, 세: 3, 석: 3, 네: 4, 넉: 4, 다섯: 5, 여섯: 6 };
-    const n = (x) => {
-      var _a;
-      return /^\d+$/.test(x) ? Number(x) : (_a = KO[x]) != null ? _a : NaN;
-    };
-    const num2 = "(\\d{1,3}|한|하|두|세|석|네|넉|다섯|여섯)";
-    const range = `${num2}(?:[-~∼]${num2})?`;
-    let m = new RegExp(`${range}(?:개월|달|months?)`).exec(t);
-    if (m) return n(m[2] || m[1]) * 31;
-    m = new RegExp(`${range}(?:주일?|weeks?|wks?)`).exec(t);
-    if (m) return n(m[2] || m[1]) * 7;
-    if (/일주일/.test(t)) return 7;
-    m = new RegExp(`${range}(?:영업일|일|days?|d)(?![a-z])`).exec(t);
-    if (m) return n(m[2] || m[1]);
-    if (/^\d{1,3}$/.test(t)) return Number(t);
-    if (/주문불가|판매불가|단종|품절/.test(t)) return null;
-    if (/재고(유|有|있|-유|o)|국내재고|instock|당일|익일/.test(t)) return /익일/.test(t) ? 1 : 3;
-    return null;
   }
   function expectedOf(it) {
     if (it.expected_on) return it.expected_on;
@@ -1993,8 +1995,48 @@ ${ctx.appUrl}` });
     audit(ctx, "export", String(p.kind || "").slice(0, 40), "export", "", String((_a = p.rows) != null ? _a : ""), String(p.file || "").slice(0, 120));
     return { ok: true };
   }
-  function teamMonth(ctx, p) {
+  function monthBucket(it, month, isNow) {
     var _a, _b, _c;
+    const est = ((_a = it.ref_price) != null ? _a : 0) * it.quantity;
+    if ((it.status === "ordered" || it.status === "received") && (it.ordered_at || "").slice(0, 7) === month)
+      return { bucket: "ordered", amount: (_c = it.amount) != null ? _c : ((_b = it.unit_price) != null ? _b : 0) * it.quantity, estimate: false };
+    if (isNow && (it.status === "quote_wait" || it.status === "quoting"))
+      return it.unit_price != null ? { bucket: "planned", amount: it.unit_price * it.quantity, estimate: false } : { bucket: "planned", amount: est, estimate: true };
+    if (isNow && it.status === "pending") return { bucket: "pending", amount: est, estimate: true };
+    return null;
+  }
+  function teamMonthItems(ctx, p) {
+    const thisMonth = kstDate(ctx.now).slice(0, 7);
+    const month = /^\d{4}-\d{2}$/.test(String((p == null ? void 0 : p.month) || "")) ? String(p.month) : thisMonth;
+    const isNow = month === thisMonth;
+    const kind = (p == null ? void 0 : p.kind) === "site" ? "site" : "team";
+    const id = String((p == null ? void 0 : p.id) || "");
+    const items = itemsWithRef(ctx, ctx.db.all("order_items").filter((it) => kind === "team" ? it.kind === "personal" && it.team_id === id : it.kind === "common" && it.site_id === id));
+    const rows = items.map((it) => ({ it, b: monthBucket(it, month, isNow) })).filter((x) => x.b).map(({ it, b }) => ({
+      id: it.id,
+      product_name: it.product_name,
+      cat_no: it.cat_no,
+      size: it.size,
+      quantity: it.quantity,
+      requester_id: it.requester_id,
+      status: it.status,
+      vendor_name: it.vendor_name,
+      unit_price: it.unit_price,
+      ref_price: it.ref_price,
+      ordered_at: it.ordered_at,
+      lead_time: it.lead_time,
+      expected_on: expectedOf(it),
+      item_no: it.item_no,
+      round_id: it.round_id,
+      requested_at: it.requested_at,
+      qr_state: it.qr_state,
+      bucket: b.bucket,
+      amount: b.amount,
+      estimate: b.estimate
+    })).sort((a, b) => (b.ordered_at || b.requested_at || "").localeCompare(a.ordered_at || a.requested_at || ""));
+    return { month, items: rows };
+  }
+  function teamMonth(ctx, p) {
     const thisMonth = kstDate(ctx.now).slice(0, 7);
     const month = /^\d{4}-\d{2}$/.test(String((p == null ? void 0 : p.month) || "")) ? String(p.month) : thisMonth;
     const isNow = month === thisMonth;
@@ -2006,28 +2048,21 @@ ${ctx.appUrl}` });
     for (const it of items) {
       if (it.kind !== "common" && !it.team_id) continue;
       const bucket = it.kind === "common" ? sites.get(it.site_id) || (sites.set(it.site_id, zero()), sites.get(it.site_id)) : teams.get(it.team_id) || (teams.set(it.team_id, zero()), teams.get(it.team_id));
-      const est = ((_a = it.ref_price) != null ? _a : 0) * it.quantity;
-      if ((it.status === "ordered" || it.status === "received") && (it.ordered_at || "").slice(0, 7) === month) {
-        bucket.ordered += (_c = it.amount) != null ? _c : ((_b = it.unit_price) != null ? _b : 0) * it.quantity;
-        bucket.count++;
-      } else if (isNow && (it.status === "quote_wait" || it.status === "quoting")) {
-        bucket.planned += it.unit_price != null ? it.unit_price * it.quantity : est;
-        bucket.count++;
-      } else if (isNow && it.status === "pending") {
-        bucket.pending += est;
-        bucket.count++;
-      }
+      const b = monthBucket(it, month, isNow);
+      if (!b) continue;
+      bucket[b.bucket] += b.amount;
+      bucket.count++;
     }
     return {
       month,
       isNow,
       teams: ctx.db.all("teams").filter((t) => t.active).sort((a, b) => a.sort_order - b.sort_order).map((t) => {
-        var _a2;
-        return { team_id: t.id, name: t.name, budget: (_a2 = t.monthly_budget) != null ? _a2 : null, ...teams.get(t.id) || zero() };
+        var _a;
+        return { team_id: t.id, name: t.name, budget: (_a = t.monthly_budget) != null ? _a : null, ...teams.get(t.id) || zero() };
       }),
       sites: ctx.db.all("sites").filter((x) => x.active).sort((a, b) => a.sort_order - b.sort_order).map((x) => {
-        var _a2;
-        return { site_id: x.id, name: x.name, budget: (_a2 = x.monthly_budget) != null ? _a2 : null, ...sites.get(x.id) || zero() };
+        var _a;
+        return { site_id: x.id, name: x.name, budget: (_a = x.monthly_budget) != null ? _a : null, ...sites.get(x.id) || zero() };
       }),
       common: Array.from(sites.values()).reduce((a, b) => ({ ordered: a.ordered + b.ordered, planned: a.planned + b.planned, pending: a.pending + b.pending, count: a.count + b.count }), common)
     };
@@ -3223,6 +3258,7 @@ ${ctx.appUrl}` });
     "inventory.audit": W(stockAudit),
     todo: R(todo),
     teamMonth: R(teamMonth),
+    teamMonthItems: R(teamMonthItems),
     search: R(search),
     delegates: R(delegateList),
     "delegate.save": W(delegateSave),

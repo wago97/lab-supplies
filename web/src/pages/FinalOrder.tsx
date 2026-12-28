@@ -1,4 +1,5 @@
 // ④ 최종 주문장 (행정담당자): 업체 열 · 견적 입력과 수정 · 견적서 엑셀 반영 · 업체 확정 · 발주 리스트 엑셀 · 주문 처리
+import { parseLeadDays } from '../../../server/src/domain/lead';
 import { BudgetChips, BudgetTable, budgetText, useBudgetFor } from '../components/TeamMonth';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -171,6 +172,8 @@ export function FinalOrder() {
       run: () => act('final.cancelReview', { ids: selWaiting.map((i) => i.id) }, '요청을 거뒀습니다').then(() => setSel(new Set())),
     });
 
+  /** 오늘 주문하면 들어올 날 (M.D) */
+  const expDate = (days: number) => { const t = new Date(new Date(`${orderDate}T00:00:00+09:00`).getTime() + days * 86400_000 + 9 * 3600_000); return `${t.getUTCMonth() + 1}.${t.getUTCDate()}`; };
   const editedNote = (it: OrderItem) => {
     const qs = quotes.filter((x) => x.item_id === it.id).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
     const lastQ = qs[0];
@@ -264,6 +267,11 @@ export function FinalOrder() {
                 const inputs = editable && (editing === it.id || !hasQuote);
                 const prices = colNos.map((n) => quoteOf(it, n)?.unit_price ?? null).filter((p): p is number => p !== null);
                 const best = prices.length > 1 ? Math.min(...prices) : null;
+                // 납기: 견적마다 일 수로 읽어 가장 빠른 곳 표시, 입고 예상일
+                const daysOf = (n: number) => { const x = quoteOf(it, n); return x && x.unit_price !== null ? x.lead_days ?? parseLeadDays(x.note) : null; };
+                const allDays = colNos.map(daysOf).filter((v): v is number => v !== null);
+                const fastest = allDays.length > 1 && new Set(allDays).size > 1 ? Math.min(...allDays) : null;
+                const pickedDays = it.vendor_col !== null ? daysOf(it.vendor_col) : parseLeadDays(it.lead_time);
                 const st = it.cat_no_norm ? q.data?.stock[`${it.site_id}|${it.cat_no_norm}`] || 0 : 0;
                 const diff = it.unit_price !== null && it.ref_price !== null && it.ref_source !== 'admin' ? it.unit_price - it.ref_price : null;
                 const isReturned = !editable && it.status !== 'ordered' && it.status !== 'received';
@@ -308,8 +316,9 @@ export function FinalOrder() {
                           <button className={`box${picked ? ' picked' : ''}`} disabled={!editable} style={{ minHeight: 64, width: '100%', textAlign: 'left', cursor: editable ? 'pointer' : 'default' }}
                             title={editable ? (picked ? '확정한 업체입니다. 다시 누르면 확정이 풀립니다' : '이 업체로 확정') : ''}
                             onClick={() => editable && act('final.select', { itemId: it.id, column_no: picked ? null : n }, picked ? '확정을 풀었습니다' : `${colName(n) || `업체 ${n}`}로 확정했습니다`)}>
-                            <span className="row between" style={{ flexWrap: 'nowrap' }}><b className="mono">{won(qt.unit_price)}</b>{best !== null && qt.unit_price === best && <span className="tag5" style={{ border: '1px solid #8B6F4E', color: '#5C4425', fontWeight: 700, fontSize: 11 }}>최저</span>}</span>
-                            <span className="small muted">{qt.note}</span>
+                            <span className="row between" style={{ flexWrap: 'nowrap', gap: 4 }}><b className="mono">{won(qt.unit_price)}</b><span className="row" style={{ gap: 3, flexWrap: 'nowrap' }}>{best !== null && qt.unit_price === best && <span className="tag5" style={{ border: '1px solid #8B6F4E', color: '#5C4425', fontWeight: 700, fontSize: 11 }}>최저</span>}{fastest !== null && daysOf(n) === fastest && <span className="tag5" style={{ border: '1px solid #2E7D4F', color: '#1E5C35', fontWeight: 700, fontSize: 11 }}>빠름</span>}</span></span>
+                            <span className="small" style={{ color: qt.note ? '#4A5063' : '#9AA0B0' }}>납기 {qt.note || '미기재'}</span>
+                            {daysOf(n) !== null && <span className="small muted">입고 예상 {expDate(daysOf(n)!)}</span>}
                           </button>
                         </td>
                       );
@@ -319,7 +328,9 @@ export function FinalOrder() {
                         <div className="col" style={{ gap: 4 }}>
                           <BlurInput label="확정 업체" value={it.vendor_name} placeholder="업체명 직접 입력" list="vendor-names" onSave={(v) => act('final.confirm', { itemId: it.id, vendor_name: v })} />
                           {it.unit_price !== null && !inputs ? (
-                            <span className="col" style={{ gap: 0 }}><b className="mono">{won(it.unit_price * it.quantity)}</b><span className="small muted mono">{won(it.unit_price)} × {it.quantity}</span></span>
+                            <span className="col" style={{ gap: 0 }}><b className="mono">{won(it.unit_price * it.quantity)}</b><span className="small muted mono">{won(it.unit_price)} × {it.quantity}</span>
+                              <span className="small" style={{ color: it.lead_time ? '#4A5063' : '#B42318' }}>납기 {it.lead_time || '미기재'}{pickedDays !== null ? ` · 입고 예상 ${expDate(pickedDays)}` : ''}</span>
+                              {fastest !== null && pickedDays !== null && pickedDays > fastest && <span className="small" style={{ color: '#9E5B00' }}>가장 빠른 업체보다 {pickedDays - fastest}일 늦음</span>}</span>
                           ) : (
                             <BlurInput label="확정 단가" value={it.unit_price != null ? String(it.unit_price) : ''} mono placeholder="확정 단가" onSave={(v) => act('final.confirm', { itemId: it.id, unit_price: v })} />
                           )}

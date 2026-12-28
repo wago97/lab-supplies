@@ -103,6 +103,7 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   'inventory.audit': W(inventory.stockAudit),
   todo: R(extras.todo),
   teamMonth: R(extras.teamMonth),
+  teamMonthItems: R(extras.teamMonthItems),
   search: R(extras.search),
   delegates: R(extras.delegateList),
   'delegate.save': W(extras.delegateSave),
