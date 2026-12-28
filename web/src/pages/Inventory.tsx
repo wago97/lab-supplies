@@ -21,8 +21,11 @@ export function Inventory() {
   const { me } = useSession();
   const q = useQuery({ queryKey: ['inventory'], queryFn: () => api<Data>('inventory') });
   if (!siteId && params.get('need') === '1') {
-    const mine = me.scope.managerSiteIds[0] || me.scope.headSiteIds[0] || me.user.work_site_id || me.sites[0]?.id;
-    if (mine) return <Navigate to={`/inventory/${mine}?need=1`} replace />;
+    // 홈 '주문이 필요한 재고'에서 왔을 때: 실제로 주문이 필요한 품목이 있는 내 담당 사이트로 (여러 곳이면 가장 많은 곳)
+    if (!q.data) return <div className="empty">불러오는 중…</div>;
+    const mineSites = needSitesFor(me, q.data.items);
+    const go = mineSites[0]?.[0] || me.scope.managerSiteIds[0] || me.scope.headSiteIds[0] || me.user.work_site_id || me.sites[0]?.id;
+    if (go) return <Navigate to={`/inventory/${go}?need=1`} replace />;
   }
   return siteId ? <SiteInventory siteId={siteId} data={q.data} loading={q.isLoading} /> : <SitePicker data={q.data} />;
 }
@@ -82,6 +85,14 @@ type OnOrder = { qty: number; pending: number; ordered: number; expected_on: str
 /** 주문 필요: 재고 소진(0) 또는 ‘거의 떨어짐’ 신고 */
 const INV_PAGE = 10;
 const needsOrder = (r: InventoryItem) => r.quantity <= 0 || !!r.low_at;
+/** 내가 관리하는 사이트(공용물품 관리자 · 동장, 행정 · 사이트 관리자는 전체) 중 주문이 필요한 품목이 있는 곳: [사이트, 개수] 많은 순 */
+function needSitesFor(me: ReturnType<typeof useSession>['me'], items: InventoryItem[]): [string, number][] {
+  const s = me.scope;
+  const manage = new Set(s.siteAdmin || s.adminOfficer ? me.sites.map((x) => x.id) : [...s.managerSiteIds, ...s.headSiteIds]);
+  const m = new Map<string, number>();
+  for (const r of items) if (manage.has(r.site_id) && needsOrder(r)) m.set(r.site_id, (m.get(r.site_id) || 0) + 1);
+  return Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
+}
 const TEMP_WORDS: Record<string, string> = { RT: '실온 rt 상온', '4C': '4도 냉장 4c 4℃', '-20C': '-20 영하20 냉동 −20℃', '-80C': '-80 영하80 초저온 deep −80℃', '-196C': '-196 영하196 ln2 질소 탱크 −196℃', '': '모름 미지정' };
 
 function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data; loading: boolean }) {
@@ -214,6 +225,10 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
         <div>
           <h1>{site?.name} 재고</h1>
           <p>공용물품 관리자 {site?.manager_user_id ? name(site.manager_user_id) : '지정 필요'} · 물품을 하나 쓰면 ‘−’, 마지막 것을 쓰면 ‘다 씀’, 얼마 안 남았으면 ‘거의 떨어짐’을 눌러 주세요.</p>
+          {cat === '__need' && data && (() => {
+            const others = needSitesFor(me, data.items).filter(([sid]) => sid !== siteId);
+            return others.length > 0 && <p className="small" style={{ margin: '0 0 4px', color: '#9E1F17', fontWeight: 600 }}>다른 사이트에도 주문이 필요한 품목이 있습니다: {others.map(([sid, n], i) => <span key={sid}>{i > 0 && ' · '}<button className="link-btn small" style={{ color: '#9E1F17' }} onClick={() => nav(`/inventory/${sid}?need=1`)}>{siteName(sid)} {n}개</button></span>)}</p>;
+          })()}
           <p className="small" style={{ margin: 0 }}>{last ? `마지막 재고 실사 ${mmdd(last.at)} · ${name(last.user_id)} (${last.checked_count}줄 확인 · ${last.changed_count}줄 조정)` : '재고 실사 기록 없음'}</p>
         </div>
       </div>
