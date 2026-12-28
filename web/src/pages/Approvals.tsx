@@ -1,5 +1,6 @@
 import { BudgetLine } from '../components/TeamMonth';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { useAct, useSession } from '../lib/session';
@@ -30,7 +31,10 @@ export function Approvals() {
   ];
   const [pick, setPick] = useState<OrderItem[] | null>(null);
   const [scope, setScope] = useState<ScopeKey>(scopes[0]?.key || '');
-  const [tab, setTab] = useState<Tab>('pending');
+  const [params] = useSearchParams();
+  const urlTab = params.get('tab') as Tab | null;
+  const [tab, setTab] = useState<Tab>(urlTab && ['pending', 'quote', 'bounced', 'sent', 'done'].includes(urlTab) ? urlTab : 'pending');
+  useEffect(() => { if (urlTab && ['pending', 'quote', 'bounced', 'sent', 'done'].includes(urlTab)) setTab(urlTab); }, [urlTab]);
   const [round, setRound] = useState('');
   const [search, setSearch] = useState('');
   const [who, setWho] = useState<string[]>([]);

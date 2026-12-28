@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { isAdminish } from '../../../server/src/domain/scope';
 import { api } from '../api/client';
 import { useSession } from '../lib/session';
 import { useCurrentRound } from '../components/AppShell';
@@ -20,16 +21,44 @@ const INBOX_CHIP: Record<string, OrderItem['status']> = {
   admin_reject: 'rejected', head_reject: 'rejected', head_edit: 'quoting', ordered: 'ordered', received: 'received', submit: 'pending', deadline_pending: 'pending',
 };
 
+/** 알림을 누르면 갈 곳: 처리할 화면(승인함 탭 · 최종 주문장 · 주문 요청 등), 품목 하나면 그 품목 상세 */
+function inboxTarget(r: InboxRow, admin: boolean): { to?: string; drawer?: boolean; label: string } | null {
+  switch (r.kind) {
+    case 'submit': return { to: '/approvals?tab=pending', label: '승인함으로' };
+    case 'quote_review': return { to: '/approvals?tab=quote', label: '견적 확인으로' };
+    case 'admin_revise': return { to: '/approvals?tab=bounced', label: '반송 건 보기' };
+    case 'delegate': return { to: '/approvals', label: '승인함으로' };
+    case 'quote_request': case 'quote_ok': return admin ? { to: '/final', label: '최종 주문장으로' } : null;
+    case 'quote_reject': return admin ? { to: '/final', label: '최종 주문장으로' } : r.item_id ? { drawer: true, label: '품목 보기' } : { to: '/', label: '내 주문 보기' };
+    case 'revise': case 'forward': return { to: r.item_id ? `/order?fix=${r.item_id}` : '/order', label: '수정하기' };
+    case 'storage_request': return admin ? { to: '/storage-approve', label: '보관 신청 승인으로' } : null;
+    case 'approve': case 'reject': case 'admin_reject': case 'head_edit': case 'head_reject': case 'ordered': case 'received':
+      return r.item_id ? { drawer: true, label: '품목 보기' } : { to: '/', label: '내 주문 보기' };
+    default: return null;
+  }
+}
+
 export function InboxLine({ r }: { r: InboxRow }) {
   const st = INBOX_CHIP[r.kind];
+  const { me } = useSession();
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const openDrawer = useItemDrawer();
+  const t = inboxTarget(r, isAdminish(me.scope));
+  const go = () => {
+    if (!t) return;
+    if (!r.read) void api('inbox.markRead', { ids: [r.id] }).then(() => qc.invalidateQueries({ queryKey: ['inbox'] })).catch(() => {});
+    if (t.drawer && r.item_id) openDrawer(r.item_id); else if (t.to) nav(t.to);
+  };
   return (
-    <div className="list-row">
+    <div className={`list-row${t ? ' clickable' : ''}`} role={t ? 'button' : undefined} tabIndex={t ? 0 : undefined} title={t ? `누르면 ${t.label}` : undefined}
+      onClick={go} onKeyDown={(e) => { if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go(); } }} style={t ? { cursor: 'pointer' } : undefined}>
       {st ? <StatusChip status={st} /> : <span className="chip" style={{ background: '#E3E8F5', color: '#001871' }}>알림</span>}
       <div className="grow" style={{ minWidth: 0 }}>
         <div style={{ fontWeight: r.read ? 500 : 700 }}>{r.title}</div>
         <div className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{r.body.split('\n').slice(0, 3).join('\n')} · {relTime(r.created_at)}</div>
       </div>
-      {(r.kind === 'revise' || r.kind === 'forward') && <Link to="/order" className="small bold nowrap">수정하기</Link>}
+      {t && <span className="small bold nowrap" style={{ color: '#001871' }}>{t.label} →</span>}
     </div>
   );
 }
