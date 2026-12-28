@@ -444,4 +444,16 @@ describe('팀별 한 달 금액 · 예산', () => {
     expect([r.category, r.size, r.exp_category]).toEqual(['Buffer', '100 mL', 'Cloning']);
     expect(off('inventory.fillInfo', { site_id: 'site_20' }).filled).toBe(0);
   });
+  it('알림함: 승인 요청 알림은 품목을 다 처리하면 done', () => {
+    const env = makeEnv();
+    const m = env.as('u_member');
+    const a = m('cart.add', { ...ITEM }).items[0];
+    m('order.submit', {});
+    const lead = env.as('u_lead');
+    let n = lead('inbox', {}).items.find((x: any) => x.kind === 'submit');
+    expect(n.done).toBe(false);
+    lead('approval.approve', { lines: [{ id: a.id }] });
+    n = lead('inbox', {}).items.find((x: any) => x.kind === 'submit');
+    expect(n.done).toBe(true);
+  });
 });

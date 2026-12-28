@@ -31,14 +31,14 @@ export function emailQuota(ctx: Ctx): number {
  * 같은 사람에게 가는 여러 건은 한 통으로 합친다. 자기 자신에게는 보내지 않는다.
  */
 export function deliver(ctx: Ctx, notices: ItemNotice[], email: boolean): { inbox: number; emailed: number } {
-  const byUser = new Map<string, { kind: string; title: string; lines: string[]; itemId?: string; n: number }>();
+  const byUser = new Map<string, { kind: string; title: string; lines: string[]; itemId?: string; ids: string[]; n: number }>();
   for (const n of notices) {
     for (const uid of uniq(n.userIds)) {
       if (!uid || uid === ctx.user.id) continue;
       const key = `${uid}|${n.kind}`;
       const cur = byUser.get(key);
-      if (cur) { cur.lines.push(...n.lines); cur.n++; cur.itemId = undefined; }
-      else byUser.set(key, { kind: n.kind, title: n.title, lines: [...n.lines], itemId: n.itemId, n: 1 });
+      if (cur) { cur.lines.push(...n.lines); cur.n++; cur.itemId = undefined; if (n.itemId) cur.ids.push(n.itemId); }
+      else byUser.set(key, { kind: n.kind, title: n.title, lines: [...n.lines], itemId: n.itemId, ids: n.itemId ? [n.itemId] : [], n: 1 });
     }
   }
   const at = kstIso(ctx.now);
@@ -48,7 +48,7 @@ export function deliver(ctx: Ctx, notices: ItemNotice[], email: boolean): { inbo
     const uid = key.split('|')[0];
     const title = v.n > 1 ? `${v.title} (${v.n}건)` : v.title;
     const body = v.lines.join('\n');
-    ctx.db.insert('inbox', { id: newId('ibx'), user_id: uid, kind: v.kind, title, body, item_id: v.itemId || '', created_at: at, read: false });
+    ctx.db.insert('inbox', { id: newId('ibx'), user_id: uid, kind: v.kind, title, body, item_id: v.itemId || '', item_ids: v.ids.join(','), created_at: at, read: false });
     inboxCount++;
     if (email) {
       const u = ctx.db.get('users', uid);

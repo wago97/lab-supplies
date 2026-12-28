@@ -1,5 +1,6 @@
 // 알림 보내기 · 알림함 · 메모 · 이메일 인원 미리보기
 import type { Ctx } from '../ctx';
+import type { OrderItem } from '../types';
 import { teamLeads } from '../types';
 import { fail, kstIso, newId, uniq } from '../util';
 import { broadcast, emailQuota } from '../domain/notify';
@@ -67,7 +68,26 @@ export function history(ctx: Ctx) {
 
 export function inbox(ctx: Ctx) {
   const rows = ctx.db.all('inbox').filter((r) => r.user_id === ctx.user.id).sort((a, b) => b.created_at.localeCompare(a.created_at));
-  return { items: rows.slice(0, 100), unread: rows.filter((r) => !r.read).length };
+  const items = rows.slice(0, 100).map((r) => ({ ...r, done: inboxDone(ctx, r) }));
+  return { items, unread: rows.filter((r) => !r.read).length };
+}
+
+/** 할 일 알림(승인 요청 · 견적 확인 요청 · 반송 · 수정 요청)이 이미 처리됐는가: 묶인 품목이 더 이상 그 상태가 아니면 끝난 것.
+ *  품목 id가 없는 예전 알림은 내 범위에 그런 품목이 하나도 없으면 끝난 것으로 본다 */
+function inboxDone(ctx: Ctx, r: { kind: string; item_id: string; item_ids?: string }): boolean {
+  const waiting: Record<string, (it: OrderItem) => boolean> = {
+    submit: (it) => it.status === 'pending',
+    quote_review: (it) => it.qr_state === 'requested' && (it.status === 'quote_wait' || it.status === 'quoting'),
+    admin_revise: (it) => it.status === 'revision_requested' && it.revision_to === 'approver',
+    revise: (it) => it.status === 'revision_requested' && it.revision_to === 'requester',
+    forward: (it) => it.status === 'revision_requested' && it.revision_to === 'requester',
+  };
+  const w = waiting[r.kind];
+  if (!w) return false;
+  const ids = (r.item_ids || r.item_id || '').split(',').filter(Boolean);
+  if (ids.length) return ids.every((id) => { const it = ctx.db.get('order_items', id); return !it || !w(it); });
+  const mineScope = (it: OrderItem) => r.kind === 'revise' || r.kind === 'forward' ? it.requester_id === ctx.user.id : approvalRole(ctx.scope, it) !== null;
+  return !ctx.db.all('order_items').some((it) => mineScope(it) && w(it));
 }
 
 export function markRead(ctx: Ctx, p: any) {

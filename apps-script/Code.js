@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-28 14:42 (한국 시간) · 서버 버전 7bdc3176
+// 물품 관리 API · 2026-12-28 15:31 (한국 시간) · 서버 버전 25ddfd0a
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -33,7 +33,7 @@ var LabApp = (() => {
   });
 
   // server/src/version.ts
-  var SERVER_VERSION = "7bdc3176";
+  var SERVER_VERSION = "25ddfd0a";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -334,7 +334,8 @@ var LabApp = (() => {
           cur.lines.push(...n.lines);
           cur.n++;
           cur.itemId = void 0;
-        } else byUser.set(key, { kind: n.kind, title: n.title, lines: [...n.lines], itemId: n.itemId, n: 1 });
+          if (n.itemId) cur.ids.push(n.itemId);
+        } else byUser.set(key, { kind: n.kind, title: n.title, lines: [...n.lines], itemId: n.itemId, ids: n.itemId ? [n.itemId] : [], n: 1 });
       }
     }
     const at = kstIso(ctx.now);
@@ -344,7 +345,7 @@ var LabApp = (() => {
       const uid = key.split("|")[0];
       const title = v.n > 1 ? `${v.title} (${v.n}건)` : v.title;
       const body = v.lines.join("\n");
-      ctx.db.insert("inbox", { id: newId("ibx"), user_id: uid, kind: v.kind, title, body, item_id: v.itemId || "", created_at: at, read: false });
+      ctx.db.insert("inbox", { id: newId("ibx"), user_id: uid, kind: v.kind, title, body, item_id: v.itemId || "", item_ids: v.ids.join(","), created_at: at, read: false });
       inboxCount++;
       if (email) {
         const u = ctx.db.get("users", uid);
@@ -496,7 +497,7 @@ ${ctx.appUrl}` });
     options: { id: "s", type: "s", label: "s", sort_order: "n", active: "b" },
     settings: { id: "s", value: "j" },
     notifications: { id: "s", sender_id: "s", subject: "s", body: "s", groups: "j", user_ids: "j", recipient_count: "n", emailed: "b", sent_at: "s" },
-    inbox: { id: "s", user_id: "s", kind: "s", title: "s", body: "s", item_id: "s", created_at: "s", read: "b" },
+    inbox: { id: "s", user_id: "s", kind: "s", title: "s", body: "s", item_id: "s", created_at: "s", read: "b", item_ids: "s" },
     email_log: { id: "s", count: "n" },
     // 예전 주문 목록에서 가져온 품목 (주문 요청 품목명 자동완성용 · 품목마다 가장 최근 주문 한 줄)
     past_items: { id: "s", product_name: "s", cat_no: "s", cat_no_norm: "s", storage_temp: "s", ordered_at: "s", source: "s", brand: "s", size: "s", product_group: "s", exp_type: "s", orderers: "s" },
@@ -2454,7 +2455,26 @@ ${ctx.appUrl}` });
   }
   function inbox(ctx) {
     const rows = ctx.db.all("inbox").filter((r) => r.user_id === ctx.user.id).sort((a, b) => b.created_at.localeCompare(a.created_at));
-    return { items: rows.slice(0, 100), unread: rows.filter((r) => !r.read).length };
+    const items = rows.slice(0, 100).map((r) => ({ ...r, done: inboxDone(ctx, r) }));
+    return { items, unread: rows.filter((r) => !r.read).length };
+  }
+  function inboxDone(ctx, r) {
+    const waiting = {
+      submit: (it) => it.status === "pending",
+      quote_review: (it) => it.qr_state === "requested" && (it.status === "quote_wait" || it.status === "quoting"),
+      admin_revise: (it) => it.status === "revision_requested" && it.revision_to === "approver",
+      revise: (it) => it.status === "revision_requested" && it.revision_to === "requester",
+      forward: (it) => it.status === "revision_requested" && it.revision_to === "requester"
+    };
+    const w = waiting[r.kind];
+    if (!w) return false;
+    const ids = (r.item_ids || r.item_id || "").split(",").filter(Boolean);
+    if (ids.length) return ids.every((id) => {
+      const it = ctx.db.get("order_items", id);
+      return !it || !w(it);
+    });
+    const mineScope = (it) => r.kind === "revise" || r.kind === "forward" ? it.requester_id === ctx.user.id : approvalRole(ctx.scope, it) !== null;
+    return !ctx.db.all("order_items").some((it) => mineScope(it) && w(it));
   }
   function markRead(ctx, p) {
     const ids = Array.isArray(p == null ? void 0 : p.ids) ? p.ids : null;

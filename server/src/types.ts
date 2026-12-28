@@ -74,7 +74,9 @@ export interface NotificationRow {
   id: string; sender_id: string; subject: string; body: string; groups: string[]; user_ids: string[];
   recipient_count: number; emailed: boolean; sent_at: string;
 }
-export interface InboxRow { id: string; user_id: string; kind: string; title: string; body: string; item_id: string; created_at: string; read: boolean }
+export interface InboxRow { id: string; user_id: string; kind: string; title: string; body: string; item_id: string; created_at: string; read: boolean;
+  /** 묶인 품목 id들 (쉼표) */ item_ids?: string;
+  /** 알림함 응답에만: 이 알림으로 할 일이 이미 끝났는가 (승인 요청을 이미 처리함 등) */ done?: boolean }
 
 // 이메일을 보낼 수 있는 이벤트 (설정의 '이메일 기본값')
 export type EmailEvent =

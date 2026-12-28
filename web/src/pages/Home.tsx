@@ -23,6 +23,8 @@ const INBOX_CHIP: Record<string, OrderItem['status']> = {
 
 /** 알림을 누르면 갈 곳: 처리할 화면(승인함 탭 · 최종 주문장 · 주문 요청 등), 품목 하나면 그 품목 상세 */
 function inboxTarget(r: InboxRow, admin: boolean): { to?: string; drawer?: boolean; label: string } | null {
+  // 이미 처리한 승인 요청 · 견적 확인 · 반송은 승인함 '처리 완료'로
+  if (r.done && ['submit', 'quote_review', 'admin_revise'].includes(r.kind)) return { to: '/approvals?tab=done', label: '처리 완료 보기' };
   switch (r.kind) {
     case 'submit': return { to: '/approvals?tab=pending', label: '승인함으로' };
     case 'quote_review': return { to: '/approvals?tab=quote', label: '견적 확인으로' };
@@ -53,12 +55,12 @@ export function InboxLine({ r }: { r: InboxRow }) {
   return (
     <div className={`list-row${t ? ' clickable' : ''}`} role={t ? 'button' : undefined} tabIndex={t ? 0 : undefined} title={t ? `누르면 ${t.label}` : undefined}
       onClick={go} onKeyDown={(e) => { if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); go(); } }} style={t ? { cursor: 'pointer' } : undefined}>
-      {st ? <StatusChip status={st} /> : <span className="chip" style={{ background: '#E3E8F5', color: '#001871' }}>알림</span>}
-      <div className="grow" style={{ minWidth: 0 }}>
-        <div style={{ fontWeight: r.read ? 500 : 700 }}>{r.title}</div>
+      {r.done ? <span className="chip" style={{ background: '#E8F4EC', color: '#1E5C35' }}>✓ 처리됨</span> : st ? <StatusChip status={st} /> : <span className="chip" style={{ background: '#E3E8F5', color: '#001871' }}>알림</span>}
+      <div className="grow" style={{ minWidth: 0, opacity: r.done ? 0.7 : 1 }}>
+        <div style={{ fontWeight: r.read || r.done ? 500 : 700 }}>{r.title}{r.done && <span className="small muted" style={{ fontWeight: 400 }}> · 이미 처리했습니다</span>}</div>
         <div className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{r.body.split('\n').slice(0, 3).join('\n')} · {relTime(r.created_at)}</div>
       </div>
-      {t && <span className="small bold nowrap" style={{ color: '#001871' }}>{t.label} →</span>}
+      {t && <span className="small bold nowrap" style={{ color: r.done ? '#5E6273' : '#001871' }}>{r.done ? '기록 보기' : t.label} →</span>}
     </div>
   );
 }
