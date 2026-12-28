@@ -41,19 +41,13 @@ function SitePicker({ data }: { data?: Data }) {
   const [term, setTerm] = useState('');
   const t = term.trim().toLowerCase();
   const found = t.length >= 2 ? (data?.items || []).filter((r) => `${r.product_name} ${r.cat_no} ${r.brand}`.toLowerCase().includes(t)) : [];
+  // 찾은 품목을 사이트(동) 순서로 묶어 보여 준다
+  const order = new Map(me.sites.map((x, i) => [x.id, i]));
+  const foundSorted = found.slice().sort((a, b) => (order.get(a.site_id) ?? 99) - (order.get(b.site_id) ?? 99) || a.product_name.localeCompare(b.product_name));
+  const bySite = Array.from(foundSorted.reduce((m, r) => m.set(r.site_id, (m.get(r.site_id) || 0) + 1), new Map<string, number>()).entries());
   return (
     <>
-      <div className="page-head"><div><h1>재고</h1><p>어느 사이트의 재고를 볼까요? 사이트를 고르면 그 사이트의 재고를 물품 분류별로 볼 수 있습니다.</p></div></div>
-      <div className="grid4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))' }}>
-        {me.sites.filter((s) => s.active).map((s) => (
-          <button key={s.id} className="kpi" style={{ gap: 8 }} onClick={() => nav(`/inventory/${s.id}`)}>
-            <span style={{ fontSize: 22, fontWeight: 700, color: '#001871' }}>{s.name}</span>
-            <span className="s">{s.hint || '보관 장소 미등록'}</span>
-            <span className="s">공용물품 관리자 {s.manager_user_id ? name(s.manager_user_id) : '지정 필요'} · 품목 {(data?.items || []).filter((r) => r.site_id === s.id).length}</span>
-            <span className="bold small" style={{ color: '#001871' }}>재고 보기 →</span>
-          </button>
-        ))}
-      </div>
+      <div className="page-head"><div><h1>재고</h1><p>찾는 품목이 어느 동에 있는지 먼저 검색해 보세요. 사이트를 고르면 그 사이트의 재고를 물품 분류별로 볼 수 있습니다.</p></div></div>
       <section className="card clip">
         <div className="card-head" style={{ alignItems: 'flex-end' }}>
           <div className="col" style={{ gap: 2 }}><h2>모든 사이트에서 찾기</h2><span className="small muted">어디에 있는지 모를 때는 여기서 찾으세요. 어느 사이트 어느 보관 장소에 몇 개 있는지 알려 줍니다.</span></div>
@@ -61,10 +55,11 @@ function SitePicker({ data }: { data?: Data }) {
         </div>
         {t.length >= 2 && (
           <div className="tbl-wrap">
+            {found.length > 0 && <div className="row small" style={{ gap: 6, padding: '10px 24px', flexWrap: 'wrap' }}><b>‘{term.trim()}’ {found.length}개</b>{bySite.map(([sid, n]) => <Link key={sid} to={`/inventory/${sid}`} className="tag5" style={{ background: '#E7ECF7', color: '#001871', textDecoration: 'none', fontWeight: 600 }}>{siteName(sid)} {n}개</Link>)}</div>}
             <table className="tbl" style={{ minWidth: 900 }}>
               <thead><tr><th>사이트</th><th>품목</th><th>Cat#</th><th>용량(규격)</th><th>분류</th><th className="right">수량</th><th>보관 온도</th><th>보관 장소</th></tr></thead>
               <tbody>
-                {found.map((r) => (
+                {foundSorted.map((r) => (
                   <tr key={r.id}>
                     <td><Link to={`/inventory/${r.site_id}`} className="bold">{siteName(r.site_id)}</Link></td>
                     <td className="name">{r.product_name}</td><td className="mono small">{r.cat_no}</td><td>{r.size}</td><td>{r.category}</td>
@@ -77,6 +72,17 @@ function SitePicker({ data }: { data?: Data }) {
           </div>
         )}
       </section>
+      <div className="grid4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))' }}>
+        {me.sites.filter((s) => s.active).map((s) => (
+          <button key={s.id} className="kpi" style={{ gap: 8 }} onClick={() => nav(`/inventory/${s.id}`)}>
+            <span style={{ fontSize: 22, fontWeight: 700, color: '#001871' }}>{s.name}</span>
+            <span className="s">{s.hint || '보관 장소 미등록'}</span>
+            <span className="s">공용물품 관리자 {s.manager_user_id ? name(s.manager_user_id) : '지정 필요'} · 품목 {(data?.items || []).filter((r) => r.site_id === s.id).length}</span>
+            {t.length >= 2 && <span className="small bold" style={{ color: found.some((r) => r.site_id === s.id) ? '#1E5C35' : '#9AA0B0' }}>{found.some((r) => r.site_id === s.id) ? `‘${term.trim()}’ ${found.filter((r) => r.site_id === s.id).length}개 있음` : `‘${term.trim()}’ 없음`}</span>}
+            <span className="bold small" style={{ color: '#001871' }}>재고 보기 →</span>
+          </button>
+        ))}
+      </div>
     </>
   );
 }
