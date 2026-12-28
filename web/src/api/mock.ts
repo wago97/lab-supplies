@@ -7,7 +7,7 @@ import { kstIso, kstDate } from '../../../server/src/util';
 import type { OrderItem } from '../../../server/src/types';
 import pastItems from './testdata/past_items.json';
 
-const DB_KEY = 'ls_mockdb_v5'; // v5: 실제 사이트처럼 팀 합침 · New modality + Others 팀
+const DB_KEY = 'ls_mockdb_v6'; // v5: 실제 사이트처럼 팀 합침 · New modality + Others 팀
 const SESS_KEY = 'ls_mocksess';
 const QUOTA_KEY = 'ls_mockquota';
 
@@ -26,7 +26,8 @@ function demoData(db: MemoryDb) {
   const day = (n: number) => new Date(now.getTime() + n * 86400_000);
   seedBase(db, 'admin@example.com', now);
   const admin = db.all('users')[0];
-  db.update('users', admin.id, { name: '최관리', team_id: 'team_1', work_site_id: 'site_81' });
+  // 사이트 관리자: 이동수 (행정은 강영임만 맡도록 사이트 관리자 역할만)
+  db.update('users', admin.id, { name: '이동수', team_id: '', work_site_id: 'site_81', roles: ['site_admin'] });
   const U = (id: string, name: string, team: string, site: string, roles: any[] = []) =>
     db.insert('users', { id, name, email: `${id}@example.com`, roles, team_id: team, work_site_id: site, enrollment: 'enrolled', active: true, registered_by: admin.id, registered_at: kstIso(day(-30)), last_login_at: '' });
   U('u_hong', '홍길동', 'team_3', 'site_abion');
@@ -41,8 +42,15 @@ function demoData(db: MemoryDb) {
   db.update('teams', 'team_4', { active: false });
   db.insert('teams', { id: 'team_7', name: 'New modality + Others', lead_user_id: '', lead2_user_id: '', active: true, sort_order: 7 });
   U('u_oh', '오민지', 'team_7', 'site_20');
-  U('u_han', '한도윤', 'team_7', 'site_20');
-  db.update('teams', 'team_7', { lead_user_id: 'u_han' });
+  // 모의 테스트: 팀장 3명과 팀마다 팀원 1명 (팀원 이름은 시험용)
+  U('u_ryu', '류수진', 'team_6', 'site_abion');   // Immunocytokine + immunomodulation 팀장
+  U('u_lsm', '이상무', 'team_7', 'site_20');      // New modality + Others 팀장
+  U('u_cho', '조성훈', 'team_2', 'site_abion');   // Discovery + Multispecific 팀장
+  U('u_m6', '김하늘', 'team_6', 'site_abion');    // Immunocytokine + immunomodulation 팀원
+  U('u_m2', '박지훈', 'team_2', 'site_abion');    // Discovery + Multispecific 팀원
+  db.update('teams', 'team_6', { lead_user_id: 'u_ryu' });
+  db.update('teams', 'team_7', { lead_user_id: 'u_lsm' });
+  db.update('teams', 'team_2', { lead_user_id: 'u_cho' });
   db.update('teams', 'team_3', { lead_user_id: 'u_kim' });
   db.update('teams', 'team_1', { lead_user_id: 'u_park' });
   // 한 달 예산 (연구실 예산표, 원)
@@ -128,8 +136,8 @@ function demoData(db: MemoryDb) {
   db.insert('inbox', { id: 'ibx_1', user_id: 'u_hong', kind: 'revise', title: '주문 요청에 수정 요청이 왔습니다', body: 'Alexa Fluor® 488 Anti-p21 antibody [EPR362] (ab282187) × 1 — Cat# 확인 필요', item_id: 'itm_demo9', created_at: kstIso(now), read: false });
   // New modality + Others 팀 (오민지): 지난달 받은 품목 · 이번 달 주문 1건 · 승인 대기 1건
   const o = { team_id: 'team_7', requester_id: 'u_oh', site_id: 'site_20' } as const;
-  item({ ...o, round_id: 'rnd_prev', product_name: 'Lipofectamine™ 2000 Reagent', cat_no: '11668019', size: '1.5 mL', storage_temp: '4C', status: 'received', vendor_name: '셀라티스', unit_price: 970600, amount: 970600, ordered_at: kstIso(day(-25)), received_qty: 1, approver_id: 'u_han', approver_role: 'team_lead' });
-  item({ ...o, product_name: 'Opti-MEM™ I Reduced Serum Medium', cat_no: '31985070', size: '500 mL', quantity: 2, product_group: 'Medium', storage_temp: '4C', status: 'ordered', vendor_name: '셀라티스', unit_price: 38000, amount: 76000, ordered_at: kstIso(day(-2)), approver_id: 'u_han', approver_role: 'team_lead' });
+  item({ ...o, round_id: 'rnd_prev', product_name: 'Lipofectamine™ 2000 Reagent', cat_no: '11668019', size: '1.5 mL', storage_temp: '4C', status: 'received', vendor_name: '셀라티스', unit_price: 970600, amount: 970600, ordered_at: kstIso(day(-25)), received_qty: 1, approver_id: 'u_lsm', approver_role: 'team_lead' });
+  item({ ...o, product_name: 'Opti-MEM™ I Reduced Serum Medium', cat_no: '31985070', size: '500 mL', quantity: 2, product_group: 'Medium', storage_temp: '4C', status: 'ordered', vendor_name: '셀라티스', unit_price: 38000, amount: 76000, ordered_at: kstIso(day(-2)), approver_id: 'u_lsm', approver_role: 'team_lead' });
   item({ ...o, product_name: 'Polybrene Infection / Transfection Reagent', cat_no: 'TR-1003-G', size: '10 mL', storage_temp: '4C', status: 'pending', requester_quote_price: 180000 });
 }
 
@@ -205,7 +213,7 @@ export function mockHandle(req: ApiRequest) {
 
 /** 로그인 화면의 시험용 사용자 목록 */
 export function mockUsers() {
-  return getDb().all('users').filter((u) => u.active).map((u) => ({ id: u.id, name: u.name, roles: u.roles }));
+  return getDb().all('users').filter((u) => u.active).map((u) => ({ id: u.id, name: u.name, roles: u.roles, team_id: u.team_id }));
 }
 export function resetMock() {
   localStorage.removeItem(DB_KEY);

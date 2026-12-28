@@ -80,14 +80,15 @@ export function Login({ onLogin, error }: { onLogin: (token: string, me: MeRespo
 }
 
 function MockPicker({ onPick }: { onPick: (id: string) => void }) {
-  const [users, setUsers] = useState<{ id: string; name: string; roles: string[] }[]>([]);
+  const [users, setUsers] = useState<{ id: string; name: string; roles: string[]; team_id?: string }[]>([]);
   useEffect(() => {
     import('../api/mock').then((m) => setUsers(m.mockUsers()));
   }, []);
   const ROLE_HINT: Record<string, string> = {
     u_hong: '일반사용자 · CGT', u_kim: 'CGT 팀장 · 에이비온 동장', u_lee: '에이비온 공용물품 관리자', u_park: 'LBx 팀장 · 20동 공용물품 관리자',
     u_jung: '일반사용자 · LBx', u_yoon: '일반사용자 · CGT', u_officer: '행정담당자',
-    u_oh: '일반사용자 · New modality + Others', u_han: 'New modality + Others 팀장',
+    u_oh: '팀원 · New modality + Others', u_ryu: 'Immunocytokine + immunomodulation 팀장', u_lsm: 'New modality + Others 팀장', u_cho: 'Discovery + Multispecific 팀장',
+    u_m6: '팀원 · Immunocytokine + immunomodulation', u_m2: '팀원 · Discovery + Multispecific',
   };
   return (
     <div className="col">
@@ -102,23 +103,37 @@ function MockPicker({ onPick }: { onPick: (id: string) => void }) {
           <li><b>강영임</b>(행정담당자): 최종 주문장 → 견적 넣기 → 업체 확정 → 주문 처리</li>
           <li><b>이윤주</b>(에이비온 공용물품 관리자): 입고 → 물품 수령 → 재고에서 −, 거의 떨어짐, 주문 담기</li>
           <li><b>홍길동</b>: 홈에서 진행 상황 · 알림 확인, Cell 보관 · E.coli stock 신청</li>
-          <li><b>최관리</b>(사이트 관리자): 보관 신청 승인, 설정 · 사용자 · 역할</li>
+          <li><b>이동수</b>(사이트 관리자): 보관 신청 승인, 설정 · 사용자 · 역할</li>
         </ol>
-        <div style={{ marginTop: 8, fontWeight: 600 }}>Others 팀 일반사용자로 해 보기</div>
+        <div style={{ marginTop: 8, fontWeight: 600 }}>팀장 모의 테스트 (팀원 → 팀장 → 행정)</div>
         <ol style={{ margin: '4px 0 0', paddingLeft: 18, lineHeight: 1.7 }}>
-          <li><b>오민지</b>(New modality + Others 팀원, 20동): 주문 요청 → 품목명에 몇 글자 적어 예전 주문에서 고르기 → 담기 → 승인 요청. 팀 이번 달 금액 · 예산이 함께 보입니다.</li>
-          <li><b>한도윤</b>(New modality + Others 팀장): 승인함 → 승인 · 수량 조정 · 수정 요청</li>
-          <li><b>강영임</b>(행정): 최종 주문장 → 견적 넣기 → ‘견적 확인 요청’ → <b>한도윤</b>: 승인함 ‘견적 확인’ → 다시 <b>강영임</b>: 주문 처리</li>
-          <li><b>오민지</b>: 홈에서 진행 상황 · 알림, 입고 뒤 재고 확인</li>
+          <li><b>팀원</b>(김하늘 · 오민지 · 박지훈): 재고 확인 → 주문 요청 → 품목명에 몇 글자 적어 예전 주문에서 고르기 → 담기 → 승인 요청. 팀 이번 달 금액 · 예산이 함께 보입니다.</li>
+          <li><b>팀장</b>(류수진 · 이상무 · 조성훈): 알림 또는 승인함 → 승인(‘견적 받은 뒤 내가 다시 확인’ 고를 수 있음) · 수량 조정 · 수정 요청 · 반려</li>
+          <li><b>강영임</b>(행정): 최종 주문장 → 견적 넣기(또는 견적서 엑셀) → 필요하면 ‘견적 확인 요청’ → 팀장: 승인함 ‘견적 확인’ → 강영임: 주문 처리 · 발주 리스트</li>
+          <li><b>팀원</b>: 홈에서 진행 상황 · 알림 확인 → 공용물품 관리자가 입고하면 재고 확인</li>
         </ol>
         <div className="muted" style={{ marginTop: 6 }}>위쪽 노란 띠의 ‘다른 사용자로 바꾸기’로 사람을 바꾸고, ‘시험 데이터 처음으로’로 언제든 처음 상태로 돌아갈 수 있습니다.</div>
       </details>
-      {users.map((u) => (
-        <button key={u.id} className="btn outline" style={{ justifyContent: 'space-between' }} onClick={() => onPick(u.id)}>
-          <span>{u.name}</span>
-          <span className="small muted">{ROLE_HINT[u.id] || (u.roles.includes('site_admin') ? '사이트 관리자 · 행정담당자' : '')}</span>
-        </button>
-      ))}
+      {(() => {
+        // 모의 테스트 사람을 팀별로 먼저 보여 주고, 나머지 시험용 사용자는 아래에
+        const MOCK_ORDER = ['u_ryu', 'u_m6', 'u_lsm', 'u_oh', 'u_cho', 'u_m2', 'u_officer'];
+        const btn = (u: (typeof users)[number]) => (
+          <button key={u.id} className="btn outline" style={{ justifyContent: 'space-between' }} onClick={() => onPick(u.id)}>
+            <span>{u.name}</span>
+            <span className="small muted">{ROLE_HINT[u.id] || (u.roles.includes('site_admin') ? '사이트 관리자' : '')}</span>
+          </button>
+        );
+        const main = MOCK_ORDER.map((id) => users.find((u) => u.id === id)).filter((u): u is (typeof users)[number] => !!u);
+        const admin = users.filter((u) => u.roles.includes('site_admin'));
+        const rest = users.filter((u) => !MOCK_ORDER.includes(u.id) && !u.roles.includes('site_admin'));
+        return (<>
+          {main.length > 0 && <div className="small bold" style={{ color: '#001871', marginTop: 4 }}>팀장 모의 테스트</div>}
+          {main.map(btn)}
+          {admin.map(btn)}
+          {rest.length > 0 && <div className="small bold muted" style={{ marginTop: 8 }}>그 밖의 시험용 사용자 (CGT · LBx · 공용물품 관리자 등)</div>}
+          {rest.map(btn)}
+        </>);
+      })()}
       <button className="link-btn small" style={{ alignSelf: 'flex-start' }} onClick={() => import('../api/mock').then((m) => { m.resetMock(); location.reload(); })}>시험 데이터 처음으로 되돌리기</button>
     </div>
   );
