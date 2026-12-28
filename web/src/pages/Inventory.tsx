@@ -267,7 +267,12 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
           <span className="small muted">마지막에 쓴 사람이 ‘−’나 ‘다 씀’으로 0을 만들면 재고 소진으로 여기에 모입니다. 골라서 한꺼번에 ‘주문 담기’를 할 수 있습니다.</span>
           <hr style={{ border: 0, borderTop: '1px solid #ECE8DE', width: '100%' }} />
           {cats.map(([c]) => <button key={c} className="pill" style={{ justifyContent: 'space-between', borderRadius: 10, minHeight: 44 }} aria-pressed={cat === c} onClick={() => setCat(c)}>{c}<span className="n mono">{rows.filter((r) => (r.category || '미분류') === c).filter(match).length}</span></button>)}
-          <span className="small muted">분류는 주문할 때 고른 Product group을 그대로 씁니다. 입고하면 자동으로 분류됩니다.</span>
+          <span className="small muted">분류는 주문할 때 고른 Product group을 그대로 씁니다. 입고하면 자동으로 분류됩니다. 줄마다 ‘수정’에서 분류 · 실험 분류 · 용량 등을 고칠 수 있습니다.</span>
+          {canManage && rows.some((r) => !r.category || !r.size || !r.brand) && (
+            <button className="btn outline sm" title="같은 Cat#로 주문했던 기록에서 빈 칸(분류 · 실험 분류 · 용량 · Brand)만 채웁니다. 이미 적힌 값은 바꾸지 않습니다."
+              onClick={() => confirm({ title: '빈 칸을 예전 주문에서 채울까요?', lines: [`${site?.name} 재고 중 분류 · 실험 분류 · 용량 · Brand가 비어 있는 품목을, 같은 Cat#로 주문했던 기록(앱 주문 · 예전 주문 목록)의 가장 최근 값으로 채웁니다.`, '이미 적힌 값은 그대로 둡니다. Cat#가 없거나 주문 기록이 없는 품목은 ‘수정’에서 직접 고쳐 주세요.'],
+                run: () => act('inventory.fillInfo', { site_id: siteId }, (r: any) => r.filled ? `${r.filled}개 품목의 빈 칸을 채웠습니다` : '채울 수 있는 품목이 없었습니다 (같은 Cat# 주문 기록 없음)') })}>예전 주문에서 분류 · 용량 채우기</button>
+          )}
         </aside>
         <section className="card clip a">
           <div className="card-head">
@@ -398,13 +403,15 @@ function EditDialog({ r, siteId, onClose }: { r?: InventoryItem; siteId?: string
   const confirm = useConfirm();
   const sid = r?.site_id || siteId!;
   const [v, setV] = useState({
-    product_name: r?.product_name || '', cat_no: r?.cat_no || '', brand: r?.brand || '', size: r?.size || '', category: r?.category || '',
+    product_name: r?.product_name || '', cat_no: r?.cat_no || '', brand: r?.brand || '', size: r?.size || '', category: r?.category || '', exp_category: r?.exp_category || '',
     quantity: String(r?.quantity ?? 1), storage_place_id: r?.storage_place_id || '', storage_temp: (r?.storage_temp || '') as Temp, location2: r?.location2 || '',
   });
   const places = me.places.filter((p) => p.site_id === sid);
   const save = () => {
+    const INFO: [keyof typeof v, string][] = [['product_name', '품목명'], ['cat_no', 'Cat#'], ['brand', 'Brand'], ['size', '용량'], ['category', '분류'], ['exp_category', '실험 분류'], ['location2', '세부 위치']];
     const lines = r
-      ? [r.product_name, ...(Number(v.quantity) !== r.quantity ? [`수량 ${r.quantity} → ${v.quantity}`] : []), `보관 장소 ${places.find((p) => p.id === v.storage_place_id)?.name || '미지정'} · ${TEMP[v.storage_temp].long}`]
+      ? [r.product_name, ...INFO.filter(([k]) => String((r as any)[k] || '') !== v[k]).map(([k, l]) => `${l}: ${(r as any)[k] || '(빈칸)'} → ${v[k] || '(빈칸)'}`),
+        ...(Number(v.quantity) !== r.quantity ? [`수량 ${r.quantity} → ${v.quantity}`] : []), `보관 장소 ${places.find((p) => p.id === v.storage_place_id)?.name || '미지정'} · ${v.storage_temp ? TEMP[v.storage_temp].long : '온도 미지정'}`]
       : [v.product_name, `수량 ${v.quantity}`];
     confirm({
       title: r ? '재고를 수정할까요?' : '재고를 추가할까요?',
@@ -421,11 +428,14 @@ function EditDialog({ r, siteId, onClose }: { r?: InventoryItem; siteId?: string
       <div className="dialog wide" role="dialog" aria-modal="true" aria-labelledby="inv-edit">
         <h2 id="inv-edit">{r ? '재고 수정' : '재고 직접 추가'}</h2>
         <div className="form-grid">
-          {!r && F('product_name', '품목명 *')}
-          {!r && F('cat_no', 'Cat#')}
-          {!r && F('brand', 'Brand')}
-          {!r && F('size', '용량(규격)')}
-          {!r && F('category', '분류')}
+          {F('product_name', '품목명 *')}
+          {F('cat_no', 'Cat#')}
+          {F('brand', 'Brand')}
+          {F('size', '용량(규격)')}
+          {F('category', '분류 (Product group)', { list: 'inv-groups', placeholder: '목록에서 고르거나 적기' })}
+          {F('exp_category', '실험 분류', { list: 'inv-exps', placeholder: '목록에서 고르거나 적기' })}
+          <datalist id="inv-groups">{me.options.filter((o) => o.type === 'product_group' && o.active).map((o) => <option key={o.id} value={o.label} />)}</datalist>
+          <datalist id="inv-exps">{me.options.filter((o) => o.type === 'exp_type' && o.active).map((o) => <option key={o.id} value={o.label} />)}</datalist>
           {F('quantity', '수량', { type: 'number', min: 0 })}
           <label className="field"><span className="lbl">보관 장소</span>
             <select className="select" value={v.storage_place_id} onChange={(e) => setV({ ...v, storage_place_id: e.target.value })}>
@@ -435,7 +445,7 @@ function EditDialog({ r, siteId, onClose }: { r?: InventoryItem; siteId?: string
           <label className="field"><span className="lbl">보관 온도</span>
             <select className="select" value={v.storage_temp} onChange={(e) => setV({ ...v, storage_temp: e.target.value as Temp })}>{!v.storage_temp && <option value="" disabled>온도 선택</option>}{TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}</select></label>
         </div>
-        <div className="acts"><button className="btn ghost" onClick={onClose}>취소</button><button className="btn primary" disabled={!r && !v.product_name.trim()} onClick={save}>저장</button></div>
+        <div className="acts"><button className="btn ghost" onClick={onClose}>취소</button><button className="btn primary" disabled={!v.product_name.trim()} onClick={save}>저장</button></div>
       </div>
     </div>
   );

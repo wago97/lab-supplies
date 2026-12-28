@@ -431,4 +431,17 @@ describe('팀별 한 달 금액 · 예산', () => {
     expect(box[0].title).toContain('2건');
     expect(r.emailed).toBeGreaterThanOrEqual(1);
   });
+  it('재고 빈 칸(분류 · 용량 · Brand)을 같은 Cat#의 예전 주문에서 채우고, 수정에서 실험 분류까지 고칠 수 있다', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    off('past.import', { items: [{ product_name: 'Tris-HCl', cat_no: 'TR4020-050-88', brand: 'Biosesang', size: '500 mL', product_group: 'Reagent', exp_type: 'Western blot', ordered_at: '2026-11-01' }] });
+    const inv = off('inventory.create', { site_id: 'site_20', product_name: '1.5M Tris-HCl, pH 8.8', cat_no: 'TR4020-050-88', quantity: 1 }).inventory;
+    expect(off('inventory.fillInfo', { site_id: 'site_20' }).filled).toBe(1);
+    let r = off('inventory', {}).items.find((x: any) => x.id === inv.id);
+    expect([r.category, r.size, r.brand, r.exp_category]).toEqual(['Reagent', '500 mL', 'Biosesang', 'Western blot']);
+    off('inventory.adjust', { id: inv.id, category: 'Buffer', exp_category: 'Cloning', size: '100 mL' });
+    r = off('inventory', {}).items.find((x: any) => x.id === inv.id);
+    expect([r.category, r.size, r.exp_category]).toEqual(['Buffer', '100 mL', 'Cloning']);
+    expect(off('inventory.fillInfo', { site_id: 'site_20' }).filled).toBe(0);
+  });
 });

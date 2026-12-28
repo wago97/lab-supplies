@@ -45,7 +45,8 @@ export function adjust(ctx: Ctx, p: any) {
   const patch: Partial<InventoryItem> = {};
   if ('storage_place_id' in p) patch.storage_place_id = String(p.storage_place_id || '');
   if ('storage_temp' in p && TEMPS.includes(p.storage_temp)) patch.storage_temp = p.storage_temp;
-  for (const k of ['location2', 'location3', 'product_name', 'brand', 'size', 'category'] as const) if (k in p) patch[k] = String(p[k] ?? '').slice(0, 200);
+  for (const k of ['location2', 'location3', 'product_name', 'brand', 'size', 'category', 'exp_category'] as const) if (k in p) patch[k] = String(p[k] ?? '').slice(0, 200);
+  if ('product_name' in p && !String(p.product_name || '').trim()) fail('bad_input', '품목명은 비울 수 없습니다.');
   if ('cat_no' in p) { patch.cat_no = String(p.cat_no ?? ''); patch.cat_no_norm = catNorm(patch.cat_no); }
   if (Object.keys(patch).length) inv = ctx.db.update('inventory_items', inv.id, patch);
   if ('quantity' in p) {
@@ -253,6 +254,37 @@ export function importList(ctx: Ctx, p: any) {
     have.set(k, made.id);
     added++;
   }
-  audit(ctx, 'inventory', 'import_list', 'import', '', `${added} added · ${updated} updated · ${skipped} skipped · places ${placesMade}`);
-  return { added, updated, skipped, placesMade };
+  const filled = fillFromOrders(ctx);
+  audit(ctx, 'inventory', 'import_list', 'import', '', `${added} added · ${updated} updated · ${skipped} skipped · places ${placesMade} · filled ${filled}`);
+  return { added, updated, skipped, placesMade, filled };
+}
+
+/** 재고의 빈 칸(분류 = Product group · 실험 분류 · 용량 · Brand)을 같은 Cat#의 주문 기록 · 예전 주문 목록으로 채운다 (가장 최근 것, 빈 칸만) */
+function fillFromOrders(ctx: Ctx, siteId = ''): number {
+  type Info = { at: string; category: string; exp_category: string; size: string; brand: string };
+  const best = new Map<string, Info>();
+  const offer = (k: string, x: Info) => { if (!k) return; const cur = best.get(k); if (!cur) { best.set(k, x); return; }
+    const [nw, old] = x.at >= cur.at ? [x, cur] : [cur, x];
+    best.set(k, { at: nw.at, category: nw.category || old.category, exp_category: nw.exp_category || old.exp_category, size: nw.size || old.size, brand: nw.brand || old.brand }); };
+  for (const x of ctx.db.all('past_items')) offer(x.cat_no_norm, { at: x.ordered_at || '', category: x.product_group || '', exp_category: x.exp_type || '', size: x.size || '', brand: x.brand || '' });
+  for (const it of ctx.db.all('order_items')) if (it.status !== 'cart' && it.status !== 'canceled') offer(it.cat_no_norm, { at: (it.requested_at || it.created_at || '').slice(0, 10), category: it.product_group || '', exp_category: it.exp_type || '', size: it.size || '', brand: it.brand || '' });
+  let n = 0;
+  for (const r of ctx.db.all('inventory_items')) {
+    if (siteId && r.site_id !== siteId) continue;
+    const info = best.get(r.cat_no_norm);
+    if (!info) continue;
+    const patch: Partial<InventoryItem> = {};
+    for (const k of ['category', 'exp_category', 'size', 'brand'] as const) if (!String(r[k] || '').trim() && info[k]) patch[k] = info[k];
+    if (Object.keys(patch).length) { ctx.db.update('inventory_items', r.id, patch); n++; }
+  }
+  return n;
+}
+
+/** 재고 빈 칸 채우기 (관리 역할): 분류 · 실험 분류 · 용량 · Brand를 예전 주문에서 */
+export function fillInfo(ctx: Ctx, p: any) {
+  const siteId = String(p?.site_id || '');
+  if (siteId ? !canManage(ctx, siteId) : !isAdminish(ctx.scope)) fail('forbidden', '이 사이트 재고를 고칠 권한이 없습니다.');
+  const n = fillFromOrders(ctx, siteId);
+  audit(ctx, 'inventory', siteId || 'all', 'fill_info', '', String(n));
+  return { filled: n };
 }

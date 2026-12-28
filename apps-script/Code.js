@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-28 13:49 (한국 시간) · 서버 버전 66160862
+// 물품 관리 API · 2026-12-28 14:42 (한국 시간) · 서버 버전 7bdc3176
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -33,7 +33,7 @@ var LabApp = (() => {
   });
 
   // server/src/version.ts
-  var SERVER_VERSION = "66160862";
+  var SERVER_VERSION = "7bdc3176";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -2103,7 +2103,8 @@ ${ctx.appUrl}` });
     const patch = {};
     if ("storage_place_id" in p) patch.storage_place_id = String(p.storage_place_id || "");
     if ("storage_temp" in p && TEMPS2.includes(p.storage_temp)) patch.storage_temp = p.storage_temp;
-    for (const k of ["location2", "location3", "product_name", "brand", "size", "category"]) if (k in p) patch[k] = String((_a = p[k]) != null ? _a : "").slice(0, 200);
+    for (const k of ["location2", "location3", "product_name", "brand", "size", "category", "exp_category"]) if (k in p) patch[k] = String((_a = p[k]) != null ? _a : "").slice(0, 200);
+    if ("product_name" in p && !String(p.product_name || "").trim()) fail("bad_input", "품목명은 비울 수 없습니다.");
     if ("cat_no" in p) {
       patch.cat_no = String((_b = p.cat_no) != null ? _b : "");
       patch.cat_no_norm = catNorm(patch.cat_no);
@@ -2353,8 +2354,44 @@ ${ctx.appUrl}` });
       have.set(k, made.id);
       added++;
     }
-    audit(ctx, "inventory", "import_list", "import", "", `${added} added · ${updated} updated · ${skipped} skipped · places ${placesMade}`);
-    return { added, updated, skipped, placesMade };
+    const filled = fillFromOrders(ctx);
+    audit(ctx, "inventory", "import_list", "import", "", `${added} added · ${updated} updated · ${skipped} skipped · places ${placesMade} · filled ${filled}`);
+    return { added, updated, skipped, placesMade, filled };
+  }
+  function fillFromOrders(ctx, siteId = "") {
+    const best = /* @__PURE__ */ new Map();
+    const offer = (k, x) => {
+      if (!k) return;
+      const cur = best.get(k);
+      if (!cur) {
+        best.set(k, x);
+        return;
+      }
+      const [nw, old] = x.at >= cur.at ? [x, cur] : [cur, x];
+      best.set(k, { at: nw.at, category: nw.category || old.category, exp_category: nw.exp_category || old.exp_category, size: nw.size || old.size, brand: nw.brand || old.brand });
+    };
+    for (const x of ctx.db.all("past_items")) offer(x.cat_no_norm, { at: x.ordered_at || "", category: x.product_group || "", exp_category: x.exp_type || "", size: x.size || "", brand: x.brand || "" });
+    for (const it of ctx.db.all("order_items")) if (it.status !== "cart" && it.status !== "canceled") offer(it.cat_no_norm, { at: (it.requested_at || it.created_at || "").slice(0, 10), category: it.product_group || "", exp_category: it.exp_type || "", size: it.size || "", brand: it.brand || "" });
+    let n = 0;
+    for (const r of ctx.db.all("inventory_items")) {
+      if (siteId && r.site_id !== siteId) continue;
+      const info = best.get(r.cat_no_norm);
+      if (!info) continue;
+      const patch = {};
+      for (const k of ["category", "exp_category", "size", "brand"]) if (!String(r[k] || "").trim() && info[k]) patch[k] = info[k];
+      if (Object.keys(patch).length) {
+        ctx.db.update("inventory_items", r.id, patch);
+        n++;
+      }
+    }
+    return n;
+  }
+  function fillInfo(ctx, p) {
+    const siteId = String((p == null ? void 0 : p.site_id) || "");
+    if (siteId ? !canManage(ctx, siteId) : !isAdminish(ctx.scope)) fail("forbidden", "이 사이트 재고를 고칠 권한이 없습니다.");
+    const n = fillFromOrders(ctx, siteId);
+    audit(ctx, "inventory", siteId || "all", "fill_info", "", String(n));
+    return { filled: n };
   }
 
   // server/src/handlers/notify.ts
@@ -3256,6 +3293,7 @@ ${ctx.appUrl}` });
     "inventory.importList": W(importList),
     "inventory.undoUse": W(undoUse),
     "inventory.adjust": W(adjust),
+    "inventory.fillInfo": W(fillInfo),
     "inventory.create": W(create),
     "inventory.setMin": W(setMin),
     "inventory.audit": W(stockAudit),

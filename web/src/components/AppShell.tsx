@@ -3,7 +3,7 @@ import { NavLink, Outlet, Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { pastCatalogQuery } from '../lib/pastCatalog';
 import { api, MOCK } from '../api/client';
-import { roleLabel, useSession } from '../lib/session';
+import { roleLabel, useAct, useSession } from '../lib/session';
 import { Icon } from './Icons';
 import { currentRound, dday } from '../../../server/src/domain/rounds';
 import { dateKo, initial } from '../lib/format';
@@ -124,6 +124,7 @@ export function AppShell() {
           <ServerVersion v={me.server_version} />
         </nav>
         <main className="main">
+          <NameBanner />
           <Outlet />
         </main>
       </div>
@@ -141,5 +142,20 @@ function ServerVersion({ v }: { v?: string }) {
       title={ok ? 'Apps Script(Code.gs)가 최신입니다' : `Apps Script(Code.gs)가 최신이 아닙니다. 최신 ${__GAS_LATEST__} · 지금 ${v}. 새 Code.js를 붙여넣고 '새 버전'으로 배포하세요.`}>
       서버 {v} {ok ? '✓ 최신' : `· 최신 ${__GAS_LATEST__}과 다름 — Code.gs 갱신 필요`}
     </p>
+  );
+}
+
+/** 처음 설정 때 만들어진 관리자 계정은 이름이 '사이트 관리자'로 되어 있다: 실제 이름을 적게 한다 (신고 · 승인 기록에 이 이름이 남음) */
+function NameBanner() {
+  const { me } = useSession();
+  const act = useAct();
+  const [v, setV] = useState('');
+  if (me.user.name !== '사이트 관리자' || !isAdminish(me.scope)) return null;
+  return (
+    <form className="warn row" style={{ gap: 10, flexWrap: 'wrap' }} onSubmit={(e) => { e.preventDefault(); if (v.trim()) void act('user.save', { ...me.user, name: v.trim() }, `이름을 ${v.trim()}(으)로 바꿨습니다`); }}>
+      <span><b>내 이름이 ‘사이트 관리자’로 되어 있습니다.</b> 재고 신고 · 승인 · 처리 기록에 이 이름이 그대로 남아 누가 했는지 헷갈립니다. 실제 이름을 적어 주세요.</span>
+      <input className="input sm" style={{ width: 160 }} aria-label="내 이름" placeholder="예: 홍길동" value={v} onChange={(e) => setV(e.target.value)} />
+      <button className="btn primary sm" disabled={!v.trim()}>저장</button>
+    </form>
   );
 }

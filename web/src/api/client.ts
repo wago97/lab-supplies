@@ -25,7 +25,8 @@ async function send(body: unknown): Promise<ApiResponse> {
   if (MOCK) {
     const { mockHandle } = await import('./mock');
     await new Promise((r) => setTimeout(r, 120));
-    return mockHandle(JSON.parse(JSON.stringify(body)));
+    // 실제 서버처럼 응답을 새로 만든 값으로 넘긴다 (메모리 DB 객체를 그대로 넘기면 화면이 바뀐 것을 알아채지 못함)
+    return JSON.parse(JSON.stringify(mockHandle(JSON.parse(JSON.stringify(body)))));
   }
   if (!API_URL) throw new ApiError('config', 'VITE_API_URL이 설정되지 않았습니다. SETUP.md를 확인하세요.');
   let res: Response;
