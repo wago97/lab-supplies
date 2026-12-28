@@ -7,7 +7,7 @@ import { Tag } from '../components/Chips';
 import { mmdd, TEMP, TEMP_OPTIONS } from '../lib/format';
 import { fileToTsv } from '../lib/xlsx';
 import { CellImport } from '../components/CellImport';
-import { PastImport } from '../components/PastImport';
+import { PastEdit, PastImport } from '../components/PastImport';
 import { StockImport } from '../components/StockImport';
 import { InvListImport } from '../components/InvListImport';
 import { EcoliImport } from '../components/EcoliImport';
@@ -74,6 +74,7 @@ export function Settings() {
       <QuickReasonsAdmin />
       <StorageSettingsSection />
       <PastImport />
+      <PastEdit />
       <InvListImport />
       <StockImport />
       <CellImport />

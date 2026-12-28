@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-18
+// 물품 관리 API · 2026-12-28
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -717,6 +717,88 @@ ${ctx.appUrl}` });
     return { c, r: rows.map((x) => c.map((k) => x[k])) };
   }
 
+  // server/src/domain/storage.ts
+  var BUILDINGS = ["20", "81", "시흥"];
+  var buildingLabel = (b) => b === "시흥" ? "시흥" : `${b}동`;
+  function capacity(t, rack, box) {
+    const o = (t.box_overrides || []).find((x) => x.rack === rack && x.box === box);
+    return o ? o.positions : t.positions;
+  }
+  var unitWord = (t) => t.layout === "cane" ? "Cane" : "Box";
+  function placeLabel(t, rack, box, pos) {
+    return t.layout === "cane" ? `${t.building} ${t.name}_Rack${rack}_Cane${box}_site${pos}` : `${t.building} ${t.name}_Rack${rack}_Box${box}_${pos}`;
+  }
+  function rangeText(nums) {
+    const xs = Array.from(new Set(nums)).sort((a, b) => a - b);
+    const out = [];
+    for (let i = 0; i < xs.length; i++) {
+      let j = i;
+      while (j + 1 < xs.length && xs[j + 1] === xs[j] + 1) j++;
+      out.push(i === j ? `${xs[i]}` : `${xs[i]}–${xs[j]}`);
+      i = j;
+    }
+    return out.join(", ");
+  }
+  function placeLines(places, tanks) {
+    return (places || []).filter((p) => p.positions.length).map((p) => {
+      const t = tanks.find((x) => x.id === p.tank_id);
+      return { label: t ? placeLabel(t, p.rack, p.box, rangeText(p.positions)) : `${p.tank_id} ${p.rack}-${p.box}-${rangeText(p.positions)}`, count: p.positions.length };
+    });
+  }
+  var placeCount = (places) => (places || []).reduce((n, p) => n + p.positions.length, 0);
+  function vialsToPlaces(vials) {
+    const m = /* @__PURE__ */ new Map();
+    for (const v of vials) {
+      const k = `${v.tank_id}|${v.rack}|${v.box}`;
+      const p = m.get(k) || { tank_id: v.tank_id, rack: v.rack, box: v.box, positions: [] };
+      p.positions.push(v.position);
+      m.set(k, p);
+    }
+    return Array.from(m.values()).map((p) => ({ ...p, positions: p.positions.sort((a, b) => a - b) }));
+  }
+  var slotKey = (tank, rack, box, pos) => `${tank}|${rack}|${box}|${pos}`;
+  function occupancy(vials, pending) {
+    const m = /* @__PURE__ */ new Map();
+    for (const v of vials) if (!v.take_log_id) m.set(slotKey(v.tank_id, v.rack, v.box, v.position), { state: "stored", lot_id: v.lot_id, vial_id: v.id });
+    for (const r of pending) {
+      if (r.status !== "pending" || r.target !== "cell") continue;
+      if (r.action === "put_in") for (const p of r.places || []) for (const pos of p.positions) m.set(slotKey(p.tank_id, p.rack, p.box, pos), { state: "put_pending", request_id: r.id, requester_id: r.requester_id });
+      if (r.action === "take_out") {
+        const ids = new Set(r.vial_ids || []);
+        m.forEach((s2, k) => {
+          if (s2.state === "stored" && ids.has(s2.vial_id)) m.set(k, { ...s2, hold: r.id });
+        });
+      }
+    }
+    return m;
+  }
+  function checkPutPlaces(tanks, building, places, occ, ignoreRequest) {
+    if (!places.length || !placeCount(places)) return "보관위치를 고르세요.";
+    const seen = /* @__PURE__ */ new Set();
+    for (const p of places) {
+      const t = tanks.find((x) => x.id === p.tank_id && x.active !== false);
+      if (!t) return "없는 탱크입니다.";
+      if (t.building !== building) return "한 신청의 자리는 같은 동 안에서 골라야 합니다.";
+      if (!t.racks.includes(p.rack)) return `${t.name}에는 Rack ${p.rack}이 없습니다.`;
+      if (!(p.box >= 1 && p.box <= t.units_per_rack)) return `${t.name} Rack ${p.rack}에는 ${unitWord(t)} ${p.box}이 없습니다.`;
+      const cap = capacity(t, p.rack, p.box);
+      for (const pos of p.positions) {
+        if (!(Number.isInteger(pos) && pos >= 1 && pos <= cap)) return `${placeLabel(t, p.rack, p.box, pos)}: 자리 번호가 칸 수(${cap})를 넘습니다.`;
+        const k = slotKey(t.id, p.rack, p.box, pos);
+        if (seen.has(k)) return `${placeLabel(t, p.rack, p.box, pos)}를 두 번 골랐습니다.`;
+        seen.add(k);
+        const s2 = occ.get(k);
+        if (s2 && !(s2.state === "put_pending" && s2.request_id === ignoreRequest)) return `${placeLabel(t, p.rack, p.box, pos)}는 이미 ${s2.state === "stored" ? "보관 중" : "다른 신청이 승인 대기 중"}인 자리입니다.`;
+      }
+    }
+    return null;
+  }
+
+  // server/src/domain/pastImport.ts
+  function isUnitLike(v) {
+    return /^\(?\d*[.,]?\d*\s*(pk|pack|packs|box|bx|ea|each|kit|vial|vials|bt|btl|bottle|cs|case|set|ml|l|g|kg|mg|ug|µg|μg|test|tests|rxn|reactions|unit|units|roll|bag)s?\.?\)?$/i.test(v.trim()) && v.trim() !== "";
+  }
+
   // server/src/domain/routing.ts
   function approverIdsOf(db, it) {
     if (it.kind === "common") {
@@ -945,7 +1027,27 @@ ${ctx.appUrl}` });
       if (q && !`${x.product_name} ${x.cat_no} ${x.brand || ""}`.toLowerCase().includes(q)) continue;
       offer(pastKey(x.cat_no_norm, x.product_name), { at: x.ordered_at || "", past: x });
     }
-    return Array.from(seen.values());
+    const hits = Array.from(seen.values()).sort((a, b) => b.at.localeCompare(a.at));
+    const byName = /* @__PURE__ */ new Map();
+    const nm = (h) => {
+      var _a, _b;
+      return (((_a = h.order) == null ? void 0 : _a.product_name) || ((_b = h.past) == null ? void 0 : _b.product_name) || "").toLowerCase().replace(/\s+/g, " ").trim();
+    };
+    const out = [];
+    for (const h of hits) {
+      const kept = byName.get(nm(h)) || [];
+      const r = h.order || h.past;
+      const cat = r.cat_no_norm || "";
+      const fields = [r.cat_no, r.size, r.brand].map((v) => catNorm(String(v || "")));
+      const dup = kept.some((k) => {
+        const kc = (k.order || k.past).cat_no_norm || "";
+        return !cat || !kc || cat === kc || isUnitLike(r.cat_no || "") || fields.includes(kc);
+      });
+      if (dup) continue;
+      byName.set(nm(h), [...kept, h]);
+      out.push(h);
+    }
+    return out;
   }
   function pastRow(ctx, h, last) {
     var _a, _b, _c, _d;
@@ -1052,6 +1154,39 @@ ${ctx.appUrl}` });
     for (const x of merged.values()) ctx.db.insert("past_items", { id: `past_${++n}`, ...x });
     audit(ctx, "past_items", "import", p.merge ? "merge" : "import", String(removed), String(n));
     return { items: n, added, updated, replaced: removed, merged: !!p.merge };
+  }
+  function pastList(ctx, p) {
+    requireAdmin(ctx);
+    const q = String((p == null ? void 0 : p.q) || "").trim().toLowerCase();
+    if (q.length < 2) return { items: [], total: ctx.db.all("past_items").length };
+    const items = ctx.db.all("past_items").filter((x) => `${x.product_name} ${x.cat_no} ${x.brand || ""} ${x.size || ""}`.toLowerCase().includes(q)).sort((a, b) => a.product_name.localeCompare(b.product_name) || (b.ordered_at || "").localeCompare(a.ordered_at || "")).slice(0, 100);
+    return { items, total: ctx.db.all("past_items").length };
+  }
+  function pastUpdate(ctx, p) {
+    requireAdmin(ctx);
+    const cur = ctx.db.get("past_items", String((p == null ? void 0 : p.id) || "")) || fail("not_found", "그 품목을 찾을 수 없습니다. 목록을 새로 불러오세요.");
+    const t = (v, n = 100) => String(v != null ? v : "").trim().slice(0, n);
+    const patch = {};
+    if ("product_name" in p) {
+      patch.product_name = t(p.product_name, 300);
+      if (!patch.product_name) fail("bad_input", "품목명은 비울 수 없습니다.");
+    }
+    if ("cat_no" in p) {
+      patch.cat_no = t(p.cat_no);
+      patch.cat_no_norm = catNorm(patch.cat_no);
+    }
+    for (const k of ["brand", "size", "product_group", "exp_type"]) if (k in p) patch[k] = t(p[k]);
+    if ("storage_temp" in p) patch.storage_temp = ["RT", "4C", "-20C", "-80C", "-196C"].includes(p.storage_temp) ? p.storage_temp : "";
+    audit(ctx, "past_items", cur.id, "edit", JSON.stringify({ product_name: cur.product_name, cat_no: cur.cat_no, brand: cur.brand, size: cur.size }), JSON.stringify(patch));
+    return { item: ctx.db.update("past_items", cur.id, patch) };
+  }
+  function pastRemove(ctx, p) {
+    requireAdmin(ctx);
+    const ids = new Set(Array.isArray(p == null ? void 0 : p.ids) ? p.ids.map(String) : []);
+    if (!ids.size) fail("bad_input", "지울 품목을 고르세요.");
+    const n = ctx.db.removeWhere("past_items", (x) => ids.has(x.id));
+    audit(ctx, "past_items", "remove", "remove", String(n), Array.from(ids).join(","));
+    return { removed: n };
   }
   function pastCount(ctx) {
     var _a;
@@ -2554,83 +2689,6 @@ ${ctx.appUrl}` });
     return { saved: n };
   }
 
-  // server/src/domain/storage.ts
-  var BUILDINGS = ["20", "81", "시흥"];
-  var buildingLabel = (b) => b === "시흥" ? "시흥" : `${b}동`;
-  function capacity(t, rack, box) {
-    const o = (t.box_overrides || []).find((x) => x.rack === rack && x.box === box);
-    return o ? o.positions : t.positions;
-  }
-  var unitWord = (t) => t.layout === "cane" ? "Cane" : "Box";
-  function placeLabel(t, rack, box, pos) {
-    return t.layout === "cane" ? `${t.building} ${t.name}_Rack${rack}_Cane${box}_site${pos}` : `${t.building} ${t.name}_Rack${rack}_Box${box}_${pos}`;
-  }
-  function rangeText(nums) {
-    const xs = Array.from(new Set(nums)).sort((a, b) => a - b);
-    const out = [];
-    for (let i = 0; i < xs.length; i++) {
-      let j = i;
-      while (j + 1 < xs.length && xs[j + 1] === xs[j] + 1) j++;
-      out.push(i === j ? `${xs[i]}` : `${xs[i]}–${xs[j]}`);
-      i = j;
-    }
-    return out.join(", ");
-  }
-  function placeLines(places, tanks) {
-    return (places || []).filter((p) => p.positions.length).map((p) => {
-      const t = tanks.find((x) => x.id === p.tank_id);
-      return { label: t ? placeLabel(t, p.rack, p.box, rangeText(p.positions)) : `${p.tank_id} ${p.rack}-${p.box}-${rangeText(p.positions)}`, count: p.positions.length };
-    });
-  }
-  var placeCount = (places) => (places || []).reduce((n, p) => n + p.positions.length, 0);
-  function vialsToPlaces(vials) {
-    const m = /* @__PURE__ */ new Map();
-    for (const v of vials) {
-      const k = `${v.tank_id}|${v.rack}|${v.box}`;
-      const p = m.get(k) || { tank_id: v.tank_id, rack: v.rack, box: v.box, positions: [] };
-      p.positions.push(v.position);
-      m.set(k, p);
-    }
-    return Array.from(m.values()).map((p) => ({ ...p, positions: p.positions.sort((a, b) => a - b) }));
-  }
-  var slotKey = (tank, rack, box, pos) => `${tank}|${rack}|${box}|${pos}`;
-  function occupancy(vials, pending) {
-    const m = /* @__PURE__ */ new Map();
-    for (const v of vials) if (!v.take_log_id) m.set(slotKey(v.tank_id, v.rack, v.box, v.position), { state: "stored", lot_id: v.lot_id, vial_id: v.id });
-    for (const r of pending) {
-      if (r.status !== "pending" || r.target !== "cell") continue;
-      if (r.action === "put_in") for (const p of r.places || []) for (const pos of p.positions) m.set(slotKey(p.tank_id, p.rack, p.box, pos), { state: "put_pending", request_id: r.id, requester_id: r.requester_id });
-      if (r.action === "take_out") {
-        const ids = new Set(r.vial_ids || []);
-        m.forEach((s2, k) => {
-          if (s2.state === "stored" && ids.has(s2.vial_id)) m.set(k, { ...s2, hold: r.id });
-        });
-      }
-    }
-    return m;
-  }
-  function checkPutPlaces(tanks, building, places, occ, ignoreRequest) {
-    if (!places.length || !placeCount(places)) return "보관위치를 고르세요.";
-    const seen = /* @__PURE__ */ new Set();
-    for (const p of places) {
-      const t = tanks.find((x) => x.id === p.tank_id && x.active !== false);
-      if (!t) return "없는 탱크입니다.";
-      if (t.building !== building) return "한 신청의 자리는 같은 동 안에서 골라야 합니다.";
-      if (!t.racks.includes(p.rack)) return `${t.name}에는 Rack ${p.rack}이 없습니다.`;
-      if (!(p.box >= 1 && p.box <= t.units_per_rack)) return `${t.name} Rack ${p.rack}에는 ${unitWord(t)} ${p.box}이 없습니다.`;
-      const cap = capacity(t, p.rack, p.box);
-      for (const pos of p.positions) {
-        if (!(Number.isInteger(pos) && pos >= 1 && pos <= cap)) return `${placeLabel(t, p.rack, p.box, pos)}: 자리 번호가 칸 수(${cap})를 넘습니다.`;
-        const k = slotKey(t.id, p.rack, p.box, pos);
-        if (seen.has(k)) return `${placeLabel(t, p.rack, p.box, pos)}를 두 번 골랐습니다.`;
-        seen.add(k);
-        const s2 = occ.get(k);
-        if (s2 && !(s2.state === "put_pending" && s2.request_id === ignoreRequest)) return `${placeLabel(t, p.rack, p.box, pos)}는 이미 ${s2.state === "stored" ? "보관 중" : "다른 신청이 승인 대기 중"}인 자리입니다.`;
-      }
-    }
-    return null;
-  }
-
   // server/src/handlers/storage.ts
   function getStorageSettings(ctx) {
     var _a;
@@ -3102,6 +3160,9 @@ ${ctx.appUrl}` });
     myItems: R(myItems),
     pastLookup: R(pastLookup),
     pastCatalog: R(pastCatalog),
+    pastList: R(pastList),
+    "past.update": W(pastUpdate),
+    "past.remove": W(pastRemove),
     pastCount: R(pastCount),
     "past.import": W(pastImport),
     "cart.add": W(cartAdd),

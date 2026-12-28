@@ -54,6 +54,12 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
         out.problems.push({ sheet: sh.name, row: i + 1, name, where: `Cat# ${cat} · Brand ${brand}`, msg: 'Cat#와 Brand가 바뀐 것 같아 서로 바꿔 넣었습니다', level: 'warn' });
         [cat, brand] = [brand, cat];
       }
+      // Cat#와 용량을 바꿔 적은 줄 (예: Cat# 'pk' · Size 'GSP0025')
+      let size = s(get('size'));
+      if (isUnitLike(cat) && looksLikeCat(size)) {
+        out.problems.push({ sheet: sh.name, row: i + 1, name, where: `Cat# ${cat} · 용량 ${size}`, msg: 'Cat#와 용량이 바뀐 것 같아 서로 바꿔 넣었습니다', level: 'warn' });
+        [cat, size] = [size, cat];
+      }
       const date = normDate(get('date')) || normDate(get('req'));
       const norm = catNorm(cat);
       const key = norm || `name:${name.toLowerCase()}`;
@@ -62,7 +68,7 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
       const prev = best.get(key);
       // 같은 품목이면 가장 최근 주문 (날짜가 같으면 아래쪽 줄)
       if (!prev || date > prev.ordered_at || (date === prev.ordered_at && i > prev._row)) {
-        best.set(key, { id: `past_${best.size}`, product_name: name, cat_no: cat, cat_no_norm: norm, brand, size: s(get('size')), product_group: s(get('group')), exp_type: s(get('exp')), storage_temp: tempOf(get('temp')), ordered_at: date, source, _row: i });
+        best.set(key, { id: `past_${best.size}`, product_name: name, cat_no: cat, cat_no_norm: norm, brand, size, product_group: s(get('group')), exp_type: s(get('exp')), storage_temp: tempOf(get('temp')), ordered_at: date, source, _row: i });
       }
     }
     let n = 0;
@@ -70,4 +76,14 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
     break;
   }
   return out;
+}
+
+/** 단위처럼 보이는 글자 (pk · box · ea · 500 mL …): Cat# 칸에 잘못 들어간 경우를 찾는다 */
+export function isUnitLike(v: string): boolean {
+  return /^\(?\d*[.,]?\d*\s*(pk|pack|packs|box|bx|ea|each|kit|vial|vials|bt|btl|bottle|cs|case|set|ml|l|g|kg|mg|ug|µg|μg|test|tests|rxn|reactions|unit|units|roll|bag)s?\.?\)?$/i.test(v.trim()) && v.trim() !== '';
+}
+/** Cat#처럼 보이는 글자: 숫자가 3개 이상 이어지거나 영문+숫자 섞임, 빈칸 없음 */
+export function looksLikeCat(v: string): boolean {
+  const t = v.trim();
+  return !!t && !/\s/.test(t) && /\d{3,}|[A-Za-z]+-?\d{2,}/.test(t) && !isUnitLike(t);
 }

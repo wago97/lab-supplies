@@ -386,4 +386,23 @@ describe('팀별 한 달 금액 · 예산', () => {
     expect(B.status).toBe('rejected');
     off('final.order', { ids: [a.id] });
   });
+  it('예전 주문 자동완성: 같은 품목명의 옛 줄(Cat# 칸에 단위)은 숨기고, 관리자가 고치기 · 지우기', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    off('past.import', { items: [
+      { product_name: 'Serological pipet 25ml', cat_no: 'GSP0025', brand: 'GMB', size: 'pk', ordered_at: '2026-12-18' },
+      { product_name: 'serological pipet 25ml', cat_no: 'pk', brand: 'GMB', size: 'GSP0025', ordered_at: '2026-02-05' },
+      { product_name: 'FBS', cat_no: 'A5256701', ordered_at: '2026-11-01' },
+      { product_name: 'FBS', cat_no: 'A5670701', ordered_at: '2026-10-01' },
+    ] });
+    const r = off('pastLookup', { q: 'serolog' }).results;
+    expect(r.map((x: any) => x.cat_no)).toEqual(['GSP0025']);
+    expect(off('pastLookup', { q: 'fbs' }).results.length).toBe(2);
+    const row = off('pastList', { q: 'serolog' }).items.find((x: any) => x.cat_no === 'pk');
+    off('past.update', { id: row.id, product_name: 'Serological pipet 25 mL', cat_no: 'GSP0025', size: 'pk' });
+    expect(off('pastList', { q: 'serolog' }).items.filter((x: any) => x.cat_no === 'GSP0025').length).toBe(2);
+    off('past.remove', { ids: [row.id] });
+    expect(off('pastList', { q: 'serolog' }).items.length).toBe(1);
+    expect(() => env.as('u_member')('past.update', { id: row.id, product_name: 'x' })).toThrow();
+  });
 });

@@ -9,6 +9,7 @@ import { audit } from '../domain/audit';
 import { cleanItemInput, itemsWithRef, loadItem, loadItems, patchItem, requireAdmin, stockMap } from './common';
 import { catNorm } from '../domain/catNorm';
 import { pack } from '../domain/pack';
+import { isUnitLike } from '../domain/pastImport';
 import { notifyItems } from './notices';
 import { buildLastPriceMap, refPriceOf } from '../domain/refPrice';
 
@@ -146,7 +147,25 @@ function pastHits(ctx: Ctx, q: string): PastHit[] {
     if (q && !`${x.product_name} ${x.cat_no} ${x.brand || ''}`.toLowerCase().includes(q)) continue;
     offer(pastKey(x.cat_no_norm, x.product_name), { at: x.ordered_at || '', past: x });
   }
-  return Array.from(seen.values());
+  // 같은 품목명이 Cat#가 비었거나 단위(pk · box)로 잘못 들어간 옛 줄 · 같은 Cat#를 다른 칸에 적은 옛 줄로 또 있으면, 가장 최근 것만 남긴다
+  const hits = Array.from(seen.values()).sort((a, b) => b.at.localeCompare(a.at));
+  const byName = new Map<string, PastHit[]>();
+  const nm = (h: PastHit) => (h.order?.product_name || h.past?.product_name || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const out: PastHit[] = [];
+  for (const h of hits) {
+    const kept = byName.get(nm(h)) || [];
+    const r = h.order || h.past!;
+    const cat = r.cat_no_norm || '';
+    const fields = [r.cat_no, r.size, r.brand].map((v) => catNorm(String(v || '')));
+    const dup = kept.some((k) => {
+      const kc = (k.order || k.past!).cat_no_norm || '';
+      return !cat || !kc || cat === kc || isUnitLike(r.cat_no || '') || fields.includes(kc);
+    });
+    if (dup) continue;
+    byName.set(nm(h), [...kept, h]);
+    out.push(h);
+  }
+  return out;
 }
 
 function pastRow(ctx: Ctx, h: PastHit, last: ReturnType<typeof buildLastPriceMap>) {
@@ -243,6 +262,38 @@ export function pastImport(ctx: Ctx, p: any) {
   for (const x of merged.values()) ctx.db.insert('past_items', { id: `past_${++n}`, ...x });
   audit(ctx, 'past_items', 'import', p.merge ? 'merge' : 'import', String(removed), String(n));
   return { items: n, added, updated, replaced: removed, merged: !!p.merge };
+}
+
+/** 예전 주문 목록 고치기 (행정 · 사이트 관리자): 찾기 · 고치기 · 지우기 */
+export function pastList(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const q = String(p?.q || '').trim().toLowerCase();
+  if (q.length < 2) return { items: [], total: ctx.db.all('past_items').length };
+  const items = ctx.db.all('past_items')
+    .filter((x) => `${x.product_name} ${x.cat_no} ${x.brand || ''} ${x.size || ''}`.toLowerCase().includes(q))
+    .sort((a, b) => a.product_name.localeCompare(b.product_name) || (b.ordered_at || '').localeCompare(a.ordered_at || ''))
+    .slice(0, 100);
+  return { items, total: ctx.db.all('past_items').length };
+}
+export function pastUpdate(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const cur = ctx.db.get('past_items', String(p?.id || '')) || fail('not_found', '그 품목을 찾을 수 없습니다. 목록을 새로 불러오세요.');
+  const t = (v: unknown, n = 100) => String(v ?? '').trim().slice(0, n);
+  const patch: Partial<PastItem> = {};
+  if ('product_name' in p) { patch.product_name = t(p.product_name, 300); if (!patch.product_name) fail('bad_input', '품목명은 비울 수 없습니다.'); }
+  if ('cat_no' in p) { patch.cat_no = t(p.cat_no); patch.cat_no_norm = catNorm(patch.cat_no); }
+  for (const k of ['brand', 'size', 'product_group', 'exp_type'] as const) if (k in p) (patch as any)[k] = t(p[k]);
+  if ('storage_temp' in p) patch.storage_temp = (['RT', '4C', '-20C', '-80C', '-196C'].includes(p.storage_temp) ? p.storage_temp : '') as Temp;
+  audit(ctx, 'past_items', cur.id, 'edit', JSON.stringify({ product_name: cur.product_name, cat_no: cur.cat_no, brand: cur.brand, size: cur.size }), JSON.stringify(patch));
+  return { item: ctx.db.update('past_items', cur.id, patch) };
+}
+export function pastRemove(ctx: Ctx, p: any) {
+  requireAdmin(ctx);
+  const ids = new Set<string>(Array.isArray(p?.ids) ? p.ids.map(String) : []);
+  if (!ids.size) fail('bad_input', '지울 품목을 고르세요.');
+  const n = ctx.db.removeWhere('past_items', (x) => ids.has(x.id));
+  audit(ctx, 'past_items', 'remove', 'remove', String(n), Array.from(ids).join(','));
+  return { removed: n };
 }
 
 export function pastCount(ctx: Ctx) {
