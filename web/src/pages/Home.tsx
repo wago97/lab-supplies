@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
@@ -54,7 +54,13 @@ export function Home() {
   const cur = useCurrentRound();
   const openDrawer = useItemDrawer();
   const toast = useToast();
-  const [tab, setTab] = useState<'round' | 'progress' | 'past'>('round');
+  const [tab, setTabRaw] = useState<'round' | 'progress' | 'past'>('round');
+  // 위 숫자 카드를 누르면 그 상태만 아래 표에 보여 준다
+  type Kpi = 'pending' | 'revise' | 'progress' | 'received';
+  const [kpi, setKpi] = useState<Kpi | null>(null);
+  const tableRef = useRef<HTMLElement>(null);
+  const setTab = (t: 'round' | 'progress' | 'past') => { setKpi(null); setTabRaw(t); };
+  const pickKpi = (k: Kpi) => { setKpi(kpi === k ? null : k); setTimeout(() => tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); };
   const items = useQuery({ queryKey: ['myItems'], queryFn: () => api<{ items: OrderItem[] }>('myItems') });
   const inbox = useQuery({ queryKey: ['inbox'], queryFn: () => api<{ items: InboxRow[]; unread: number }>('inbox') });
   const all = (items.data?.items || []).filter((i) => i.status !== 'cart');
@@ -62,18 +68,21 @@ export function Home() {
   const prev = me.rounds.filter((r) => r.deadline_at < (cur?.round.deadline_at || '9')).slice(-1)[0];
   const next = me.rounds.filter((r) => r.status === 'open' && cur && r.deadline_at > cur.round.deadline_at)[0];
   const month30 = new Date(Date.now() - 30 * 86400_000).toISOString();
-  const counts = {
-    pending: all.filter((i) => i.status === 'pending').length,
-    revise: all.filter((i) => i.status === 'revision_requested' && i.revision_to === 'requester').length,
-    progress: all.filter((i) => ['quote_wait', 'quoting', 'ordered'].includes(i.status) || (i.status === 'revision_requested' && i.revision_to === 'approver')).length,
-    received: all.filter((i) => i.status === 'received' && i.received_at >= month30.slice(0, 10)).length,
+  const KPI: Record<Kpi, { label: string; test: (i: OrderItem) => boolean }> = {
+    pending: { label: '승인 대기', test: (i) => i.status === 'pending' },
+    revise: { label: '수정 요청', test: (i) => i.status === 'revision_requested' && i.revision_to === 'requester' },
+    progress: { label: '견적 · 주문 진행', test: (i) => ['quote_wait', 'quoting', 'ordered'].includes(i.status) || (i.status === 'revision_requested' && i.revision_to === 'approver') },
+    received: { label: '입고 완료 (최근 30일)', test: (i) => i.status === 'received' && i.received_at >= month30.slice(0, 10) },
   };
+  const counts = { pending: all.filter(KPI.pending.test).length, revise: all.filter(KPI.revise.test).length, progress: all.filter(KPI.progress.test).length, received: all.filter(KPI.received.test).length };
   const rows = useMemo(() => {
     const sorted = all.slice().sort((a, b) => (b.requested_at || '').localeCompare(a.requested_at || ''));
-    if (tab === 'round') return sorted.filter((i) => cur && i.round_id === cur.round.id);
+    if (kpi) return sorted.filter(KPI[kpi].test);
+    // 이번 차수: 담아 두고 아직 승인 요청하지 않은 품목도 맨 위에 보여 준다
+    if (tab === 'round') return [...cart.slice().sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')), ...sorted.filter((i) => cur && i.round_id === cur.round.id)];
     if (tab === 'progress') return sorted.filter((i) => IN_PROGRESS.includes(i.status));
     return sorted.filter((i) => !IN_PROGRESS.includes(i.status));
-  }, [all, tab, cur]);
+  }, [all, cart, tab, cur, kpi]); // eslint-disable-line
 
   return (
     <>
@@ -118,18 +127,21 @@ export function Home() {
         </section>
       </div>
       <div className="grid4">
-        <button className="kpi" onClick={() => setTab('progress')}><span className="l" style={{ color: '#7A4D00' }}>승인 대기</span><span className="v">{counts.pending}</span><span className="s">팀장·공용물품 관리자 확인 중</span></button>
-        <button className="kpi" style={{ borderColor: '#E2BFD9' }} onClick={() => setTab('progress')}><span className="l" style={{ color: '#82206B' }}>수정 요청</span><span className="v">{counts.revise}</span><span className="s">수정 후 다시 요청해 주세요</span></button>
-        <button className="kpi" onClick={() => setTab('progress')}><span className="l" style={{ color: '#123C9C' }}>견적 · 주문 진행</span><span className="v">{counts.progress}</span><span className="s">최종 주문장에서 처리 중</span></button>
-        <button className="kpi" onClick={() => setTab('past')}><span className="l" style={{ color: '#145C36' }}>입고 완료</span><span className="v">{counts.received}</span><span className="s">최근 30일</span></button>
+        <button className="kpi" aria-pressed={kpi === 'pending'} title="누르면 아래 표에 이 상태의 품목만 보여 줍니다" onClick={() => pickKpi('pending')}><span className="l" style={{ color: '#7A4D00' }}>승인 대기</span><span className="v">{counts.pending}</span><span className="s">팀장·공용물품 관리자 확인 중</span></button>
+        <button className="kpi" style={{ borderColor: '#E2BFD9' }} aria-pressed={kpi === 'revise'} title="누르면 아래 표에 이 상태의 품목만 보여 줍니다" onClick={() => pickKpi('revise')}><span className="l" style={{ color: '#82206B' }}>수정 요청</span><span className="v">{counts.revise}</span><span className="s">수정 후 다시 요청해 주세요</span></button>
+        <button className="kpi" aria-pressed={kpi === 'progress'} title="누르면 아래 표에 이 상태의 품목만 보여 줍니다" onClick={() => pickKpi('progress')}><span className="l" style={{ color: '#123C9C' }}>견적 · 주문 진행</span><span className="v">{counts.progress}</span><span className="s">최종 주문장에서 처리 중</span></button>
+        <button className="kpi" aria-pressed={kpi === 'received'} title="누르면 아래 표에 이 상태의 품목만 보여 줍니다" onClick={() => pickKpi('received')}><span className="l" style={{ color: '#145C36' }}>입고 완료</span><span className="v">{counts.received}</span><span className="s">최근 30일</span></button>
       </div>
-      <section className="card clip">
+      <section className="card clip" ref={tableRef} style={{ scrollMarginTop: 16 }}>
         <div className="card-head">
-          <h2>내 주문 요청</h2>
+          <div className="row" style={{ gap: 10 }}>
+            <h2>내 주문 요청</h2>
+            {kpi && <span className="row small" style={{ gap: 6, background: '#E7ECF7', color: '#001871', borderRadius: 999, padding: '4px 10px' }}><b>{KPI[kpi].label}</b>만 보는 중 · {rows.length}건<button className="link-btn small" onClick={() => setKpi(null)}>모두 보기</button></span>}
+          </div>
           <div className="row">
             <div className="seg" role="tablist" aria-label="기간">
               {([['round', '이번 차수'], ['progress', '진행 중 전체'], ['past', '지난 주문']] as const).map(([k, l]) => (
-                <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}</button>
+                <button key={k} role="tab" aria-selected={!kpi && tab === k} onClick={() => setTab(k)}>{l}{k === 'round' && cart.length ? ` · 담아 둠 ${cart.length}` : ''}</button>
               ))}
             </div>
             <button className="btn outline sm" title="지금 고른 기간의 내 주문 요청을 엑셀 파일로 받습니다" disabled={!rows.length}
@@ -149,7 +161,7 @@ export function Home() {
             <tbody>
               {rows.map((it) => (
                 <tr key={it.id} className={it.status === 'revision_requested' && it.revision_to === 'requester' ? 'hl' : ''}>
-                  <td className="muted nowrap">{mmdd(it.requested_at)}</td>
+                  <td className="muted nowrap">{it.status === 'cart' ? mmdd(it.created_at) : mmdd(it.requested_at)}</td>
                   <td className="name"><button className="link-btn" style={{ fontWeight: 500, textDecoration: 'none', color: '#141A2E', textAlign: 'left' }} onClick={() => openDrawer(it.id)}>{it.product_name}</button></td>
                   <td className="mono small">{it.cat_no || '—'}</td>
                   <td>{it.size || '—'}</td>
@@ -157,7 +169,9 @@ export function Home() {
                   <td><Kind kind={it.kind} suffix={it.kind === 'common' ? siteName(it.site_id) : teamName(it.team_id)} /></td>
                   <td><StatusChip status={it.status} /></td>
                   <td className={it.status === 'revision_requested' && it.revision_to === 'requester' ? '' : 'muted'}>
-                    {it.status === 'revision_requested' && it.revision_to === 'requester'
+                    {it.status === 'cart'
+                      ? <Link to="/order" className="bold">아직 승인 요청 전 · 주문 요청에서 승인 요청하기</Link>
+                      : it.status === 'revision_requested' && it.revision_to === 'requester'
                       ? <Link to={`/order?fix=${it.id}`} className="bold">“{it.decision_reason}” · 수정하기</Link>
                       : progressText(it, name, teamName, siteName)}
                   </td>

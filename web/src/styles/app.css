@@ -67,6 +67,7 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .hero { background: var(--blue); color: #fff; border-radius: 16px; padding: 28px; display: flex; flex-direction: column; gap: 18px; }
 .kpi { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; border-radius: 14px; background: #fff; border: 1px solid var(--border); text-decoration: none; color: var(--text); text-align: left; }
 .kpi .l { font-size: 14px; font-weight: 600; } .kpi .v { font-size: 30px; line-height: 1.1; font-weight: 700; } .kpi .s { font-size: 13px; color: var(--text2); }
+.kpi[aria-pressed] { cursor: pointer; } .kpi:hover { border-color: #B9C4E3; } .kpi[aria-pressed='true'] { border-color: #001871; box-shadow: 0 0 0 2px #001871 inset; }
 .step { display: inline-flex; width: 24px; height: 24px; border-radius: 12px; background: var(--blue); color: #fff; font-size: 13px; font-weight: 700; align-items: center; justify-content: center; flex: none; }
 .note { background: var(--line-box); border-radius: 10px; padding: 12px 14px; font-size: 13px; color: var(--text2); line-height: 1.6; }
 .warn { background: #FFF1D6; color: #7A4D00; border-radius: 10px; padding: 10px 14px; font-size: 14px; }
