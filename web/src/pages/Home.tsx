@@ -123,6 +123,7 @@ export function Home() {
           <p>내 주문 요청의 진행 상황과 이번 차수 마감을 확인합니다.</p>
         </div>
         <div className="row">
+          <Link to="/inventory" className="btn outline" title="주문하기 전에 사이트 재고에 같은 품목이 있는지 먼저 확인하세요"><Icon name="box" />재고 먼저 확인</Link>
           {cart.length > 0 && <Link to="/order" className="btn outline">담아 둔 품목 {cart.length}건 이어서 담기</Link>}
           {cart.length === 0 && <Link to="/order" className="btn outline">이전 주문 다시 담기</Link>}
           <Link to="/order" className="btn primary"><Icon name="add" />새 주문 요청</Link>

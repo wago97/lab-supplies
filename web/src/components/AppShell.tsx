@@ -95,8 +95,8 @@ export function AppShell() {
         <nav className="nav" aria-label="주 메뉴">
           <div className="sec">주문 · 재고</div>
           <Item to="/" icon="home" label="홈" />
+          <Item to="/inventory" icon="box" label="재고" title="주문하기 전에 재고부터 확인하세요" />
           <Item to="/order" icon="plus" label="주문 요청" badge={todo?.cart} outline title="담아 둔 품목 수" />
-          <Item to="/inventory" icon="box" label="재고" />
           <Item to="/inbox" icon="inbox" label="알림" badge={inbox.data?.unread} title="읽지 않음" />
           <div className="sec">보관 관리</div>
           <Item to="/cell" icon="cell" label="Cell 보관" />
