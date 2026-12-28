@@ -1,6 +1,7 @@
 // ④ 최종 주문장 (행정담당자): 업체 열 · 견적 입력과 수정 · 견적서 엑셀 반영 · 업체 확정 · 발주 리스트 엑셀 · 주문 처리
 import { parseLeadDays } from '../../../server/src/domain/lead';
 import { BudgetChips, BudgetTable, budgetText, useBudgetFor } from '../components/TeamMonth';
+import { RoundSelect } from '../components/RoundSelect';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -201,10 +202,7 @@ export function FinalOrder() {
         <div>
           <div className="row" style={{ gap: 12 }}>
             <h1>최종 주문장</h1>
-            <select className="select" style={{ width: 'auto', fontWeight: 700, height: 38, minHeight: 38 }} aria-label="주문 차수" value={roundId} onChange={(e) => { setRoundId(e.target.value); setSel(new Set()); setExtraCols(0); setEditing(null); }}>
-              {me.rounds.slice().reverse().map((r) => <option key={r.id} value={r.id}>{r.name}{r.status === 'open' ? ' (진행 중)' : ''}</option>)}
-              <option value="">다음 차수(미정)</option>
-            </select>
+            <RoundSelect style={{ width: 'auto', fontWeight: 700, height: 38, minHeight: 38 }} value={roundId} onChange={(v) => { setRoundId(v); setSel(new Set()); setExtraCols(0); setEditing(null); }} extra={{ bottom: [{ value: '', label: '다음 차수(미정)' }] }} />
           </div>
           <p>승인된 품목이 자동으로 모입니다. 업체 이름과 단가를 직접 입력하거나 <b>업체가 보낸 견적서 엑셀을 올려</b> 채우고, 칸을 눌러 업체를 확정합니다. 넣은 견적은 주문 처리 전까지 ‘견적 수정’으로 고칠 수 있습니다. 여기서 확정한 단가가 그 품목의 새 금액이 됩니다. 문제가 있는 품목은 수정 요청 · 반려로 승인자에게 돌려보냅니다.</p>
         </div>

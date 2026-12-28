@@ -1,4 +1,5 @@
 import { BudgetLine } from '../components/TeamMonth';
+import { RoundSelect } from '../components/RoundSelect';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -204,10 +205,7 @@ export function Approvals() {
           ))}
         </div>
         <label className="row small"><span className="muted">차수</span>
-          <select className="select sm" style={{ width: 'auto' }} value={round} onChange={(e) => setRound(e.target.value)}>
-            <option value="">전체</option>
-            {me.rounds.slice().reverse().map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-          </select>
+          <RoundSelect className="select sm" style={{ width: 'auto' }} label="차수" value={round} onChange={setRound} extra={{ top: [{ value: '', label: '전체' }] }} />
         </label>
       </div>
 

@@ -1,5 +1,6 @@
 // ④-4 차수 요약: 팀별(개인물품) · 사이트별(공용물품) · 업체별 금액 한 장
 import { useMemo, useState } from 'react';
+import { RoundSelect } from '../components/RoundSelect';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
@@ -98,9 +99,7 @@ export function RoundSummary() {
         <div>
           <div className="row" style={{ gap: 12 }}>
             <h1>차수 요약</h1>
-            <select className="select" style={{ width: 'auto', fontWeight: 700 }} aria-label="차수" value={roundId} onChange={(e) => setRoundId(e.target.value)}>
-              {rounds.map((r) => <option key={r.id} value={r.id}>{r.name}{r.status === 'open' ? ' (진행 중)' : ''}</option>)}
-            </select>
+            <RoundSelect style={{ width: 'auto', fontWeight: 700 }} label="차수" value={roundId} onChange={setRoundId} />
             {round && <span className="chip" style={{ background: '#E9E6F8', color: '#3F2D8F' }}>{dateKo(round.deadline_at, false)} 마감 · {round.status === 'open' ? '진행 중' : round.status === 'closed' ? '주문 처리 중' : '완료'}</span>}
           </div>
           <p>한 차수에 얼마를 어디에 썼는지 한 장으로 봅니다. 팀별(개인물품) · 사이트별(공용물품) · 업체별 합계이고, 차수를 바꾸면 지난 차수도 볼 수 있습니다.</p>
