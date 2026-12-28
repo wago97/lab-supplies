@@ -112,6 +112,9 @@ export function FinalOrder() {
     items.filter((i) => i.vendor_name && i.unit_price !== null && ['quote_wait', 'quoting', 'ordered', 'received'].includes(i.status)).forEach((i) => m.set(i.vendor_name, [...(m.get(i.vendor_name) || []), i]));
     return Array.from(m.entries());
   }, [items]);
+  // 업체별 확정 내역: 주문 전(견적 단계) · 주문 완료로 나눠 보여 준다 (주문 전이 있는 업체 먼저)
+  const vendorsSplit = vendors.map(([v, rows]) => ({ v, todo: rows.filter((i) => i.status === 'quote_wait' || i.status === 'quoting'), done: rows.filter((i) => i.status === 'ordered' || i.status === 'received') }))
+    .sort((a, b) => Number(!a.todo.length) - Number(!b.todo.length) || a.v.localeCompare(b.v));
 
   // ── 엑셀 ──
   const poHead = ['주문일', '품목 번호', 'Product name', 'Cat#', 'Brand', 'Size', '수량', '단가', '금액', '납기', '배송지', '주문자', '구분', '비고'];
@@ -376,15 +379,22 @@ export function FinalOrder() {
       <div className="split">
         <section className="card pad col a" style={{ gap: 10, flex: '2 1 480px' }}>
           <h2>업체별 확정 내역</h2>
-          {vendors.length === 0 && <span className="muted small">아직 업체를 확정한 품목이 없습니다.</span>}
-          {vendors.map(([v, rows]) => (
-            <div key={v} style={{ borderBottom: '1px solid #ECE8DE', padding: '8px 0' }}>
+          {vendorsSplit.length === 0 && <span className="muted small">아직 업체를 확정한 품목이 없습니다.</span>}
+          {vendorsSplit.map(({ v, todo, done }) => {
+            const amt = (xs: OrderItem[]) => sum(xs.map((i) => i.unit_price! * i.quantity));
+            const shownRows = openVendor === `${v}|todo` ? todo : openVendor === `${v}|done` ? done : [];
+            const tog = (k: string) => setOpenVendor(openVendor === k ? '' : k);
+            const po = todo.length ? todo : done;
+            return (
+            <div key={v} style={{ borderBottom: '1px solid #ECE8DE', padding: '8px 0', opacity: todo.length ? 1 : 0.75 }}>
               <div className="row between">
-                <span><b>{v}</b> <button className="link-btn small" aria-expanded={openVendor === v} title="누르면 이 업체로 확정한 품목을 봅니다" onClick={() => setOpenVendor(openVendor === v ? '' : v)}>{rows.length}품목 {openVendor === v ? '▲' : '▼'}</button></span>
-                <span className="row"><b className="mono">{won(sum(rows.map((i) => i.unit_price! * i.quantity)))}</b>
-                  <button className="btn outline sm" onClick={() => downloadPo(rows, false, `발주리스트_${roundName.replace(/\s/g, '')}_${v}_${ymd()}.xlsx`)}>발주 리스트 엑셀</button></span>
+                <span className="row" style={{ gap: 8 }}><b>{v}</b>
+                  {todo.length > 0 && <button className="link-btn small" aria-expanded={openVendor === `${v}|todo`} title="누르면 주문 전 품목을 봅니다" onClick={() => tog(`${v}|todo`)}>주문 전 {todo.length}품목 {openVendor === `${v}|todo` ? '▲' : '▼'}</button>}
+                  {done.length > 0 && <button className="link-btn small muted" aria-expanded={openVendor === `${v}|done`} title="누르면 이미 주문한 품목을 봅니다" onClick={() => tog(`${v}|done`)}>주문 완료 {done.length}품목 {openVendor === `${v}|done` ? '▲' : '▼'}</button>}</span>
+                <span className="row"><span className="col" style={{ gap: 0, alignItems: 'flex-end' }}>{todo.length > 0 && <b className="mono">{won(amt(todo))}</b>}{done.length > 0 && <span className="small muted mono">주문 완료 {won(amt(done))}</span>}</span>
+                  <button className="btn outline sm" title={todo.length ? '주문 전 품목으로 발주 리스트를 만듭니다' : '이미 주문한 품목의 발주 리스트'} onClick={() => downloadPo(po, false, `발주리스트_${roundName.replace(/\s/g, '')}_${v}_${ymd()}.xlsx`)}>발주 리스트 엑셀</button></span>
               </div>
-              {openVendor === v && (
+              {shownRows.length > 0 && ((rows: OrderItem[]) => (
                 <table className="tbl" style={{ marginTop: 8, background: '#FAF8F3', borderRadius: 10 }}>
                   <thead><tr><th>품목 번호</th><th>품목</th><th>구분</th><th className="right">수량</th><th className="right">단가</th><th className="right">금액</th><th>납기</th><th>상태</th></tr></thead>
                   <tbody>{rows.slice().sort((a, b) => (a.item_no || '').localeCompare(b.item_no || '')).map((i) => (
@@ -400,10 +410,12 @@ export function FinalOrder() {
                     </tr>
                   ))}</tbody>
                 </table>
-              )}
+              ))(shownRows)}
             </div>
-          ))}
-          <div className="row between" style={{ borderTop: '2px solid #141A2E', paddingTop: 8 }}><span className="bold">합계</span><b className="mono" style={{ fontSize: 18 }}>{won(sum(vendors.flatMap(([, r]) => r.map((i) => i.unit_price! * i.quantity))))}</b></div>
+            );
+          })}
+          <div className="row between" style={{ borderTop: '2px solid #141A2E', paddingTop: 8 }}><span className="bold">주문 전 합계</span><b className="mono" style={{ fontSize: 18 }}>{won(sum(vendorsSplit.flatMap((x) => x.todo.map((i) => i.unit_price! * i.quantity))))}</b></div>
+          {vendorsSplit.some((x) => x.done.length) && <div className="row between small muted"><span>이번 차수 주문 완료</span><span className="mono">{won(sum(vendorsSplit.flatMap((x) => x.done.map((i) => i.unit_price! * i.quantity))))}</span></div>}
         </section>
         <section className="col" style={{ gap: 12, flex: '1 1 320px', background: '#001871', color: '#fff', borderRadius: 16, padding: 24 }}>
           <h2 style={{ color: '#fff' }}>주문 처리</h2>
