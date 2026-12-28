@@ -45,7 +45,7 @@ export interface OrderItem {
   inventory_item_id: string; issue_flag: IssueFlag; updated_at: string;
   item_no: string; receive_closed: boolean; expected_on: string; acted_for: string; vendor_manual: boolean;
   /** 견적 확인(재승인): '' · requested(승인자 확인 대기) · approved */
-  qr_state: '' | 'requested' | 'approved'; qr_amount: number | null; qr_at: string; qr_by: string; qr_note: string; qr_from_qty: number | null;
+  qr_state: '' | 'wanted' | 'requested' | 'approved'; qr_amount: number | null; qr_at: string; qr_by: string; qr_note: string; qr_from_qty: number | null;
 }
 
 export interface Quote {

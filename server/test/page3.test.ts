@@ -405,4 +405,30 @@ describe('팀별 한 달 금액 · 예산', () => {
     expect(off('pastList', { q: 'serolog' }).items.length).toBe(1);
     expect(() => env.as('u_member')('past.update', { id: row.id, product_name: 'x' })).toThrow();
   });
+  it('팀장이 승인할 때 "견적 받은 뒤 다시 확인"을 고르면 견적 확인 전에는 주문 불가', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    const m = env.as('u_member');
+    const a = m('cart.add', { ...ITEM, requester_quote_price: 10000 }).items[0];
+    m('order.submit', {});
+    env.as('u_lead')('approval.approve', { lines: [{ id: a.id }], quote_review: true });
+    off('final.setColumn', { roundId: 'r1', column_no: 1, vendor_name: 'A' });
+    off('final.setQuote', { itemId: a.id, column_no: 1, unit_price: 12000 });
+    expect(() => off('final.order', { ids: [a.id] })).toThrow(/다시 확인/);
+    off('final.requestReview', { ids: [a.id] });
+    env.as('u_lead')('approval.quoteApprove', { lines: [{ id: a.id }] });
+    off('final.order', { ids: [a.id] });
+  });
+  it('팀장 승인 → 행정담당자 알림(견적 요청)이 한 건으로 모이고, 이메일은 고를 때만', () => {
+    const env = makeEnv();
+    const m = env.as('u_member');
+    const a = m('cart.add', { ...ITEM }).items[0];
+    const b = m('cart.add', { ...ITEM, cat_no: 'X-7' }).items[0];
+    m('order.submit', {});
+    const r = env.as('u_lead')('approval.approve', { lines: [{ id: a.id }, { id: b.id }], email_officer: true });
+    const box = env.as('u_officer')('inbox', {}).items.filter((x: any) => x.kind === 'quote_request');
+    expect(box.length).toBe(1);
+    expect(box[0].title).toContain('2건');
+    expect(r.emailed).toBeGreaterThanOrEqual(1);
+  });
 });

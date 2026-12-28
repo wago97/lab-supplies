@@ -844,12 +844,14 @@ ${ctx.appUrl}` });
     ordered: "주문이 완료되었습니다",
     received: "물품이 입고되었습니다",
     quote_review: "견적 금액 확인을 요청했습니다",
+    quote_request: "승인된 품목의 견적을 요청합니다",
     quote_ok: "승인자가 견적 금액을 확인했습니다",
     quote_reject: "승인자가 견적을 보고 반려했습니다"
   };
   var officerIds = (ctx) => ctx.db.all("users").filter((u) => u.active && (u.roles || []).includes("admin_officer")).map((u) => u.id);
   function noticesFor(ctx, ev, items, reason = "") {
     return items.map((it) => {
+      var _a, _b, _c;
       let userIds;
       switch (ev) {
         case "submit":
@@ -867,6 +869,7 @@ ${ctx.appUrl}` });
           userIds = approverIdsOf(ctx.db, it);
           break;
         case "quote_ok":
+        case "quote_request":
           userIds = officerIds(ctx);
           break;
         case "quote_reject":
@@ -875,7 +878,8 @@ ${ctx.appUrl}` });
         default:
           userIds = [it.requester_id];
       }
-      const lines2 = [itemLine(it) + (reason ? ` — ${reason}` : "")];
+      const where = it.kind === "personal" ? `개인 · ${((_a = ctx.db.get("teams", it.team_id)) == null ? void 0 : _a.name) || ""}` : `공용 · ${((_b = ctx.db.get("sites", it.site_id)) == null ? void 0 : _b.name) || ""}`;
+      const lines2 = [ev === "quote_request" ? `${itemLine(it)} — ${where} · 신청 ${((_c = ctx.db.get("users", it.requester_id)) == null ? void 0 : _c.name) || ""}${it.qr_state === "wanted" ? " · 견적 받은 뒤 승인자 재확인" : ""}` : itemLine(it) + (reason ? ` — ${reason}` : "")];
       return { userIds, kind: ev, title: TITLES[ev], lines: lines2, itemId: it.id };
     });
   }
@@ -1238,11 +1242,14 @@ ${ctx.appUrl}` });
       }
       const ap = num(l.approver_price);
       if (ap !== null) patch.approver_price = ap;
+      if (l.quote_review === true || p.quote_review === true) Object.assign(patch, { qr_state: "wanted", qr_note: "", qr_amount: null, qr_at: at, qr_by: "" });
+      else if (it.qr_state) Object.assign(patch, { qr_state: "" });
       audit(ctx, "order_item", it.id, "approve", it.status, "quote_wait", q !== null && q !== it.quantity ? `수량 ${it.quantity} → ${q}` : "");
       return patchItem(ctx, it.id, patch);
     });
     const sent = notifyItems(ctx, "approve", done, !!p.email);
-    return { items: done, ...sent };
+    const toOfficer = notifyItems(ctx, "quote_request", done, !!p.email_officer);
+    return { items: done, ...sent, emailed: (sent.emailed || 0) + (toOfficer.emailed || 0) };
   }
   function revise(ctx, p) {
     const reason = reasonOf(p);
@@ -1632,6 +1639,7 @@ ${ctx.appUrl}` });
       editable(it);
       if (!it.vendor_name || it.unit_price === null) fail("bad_input", `${it.product_name}: 업체와 단가를 먼저 확정하세요.`);
       if (it.qr_state === "requested") fail("bad_state", `${it.product_name}: 승인자의 견적 확인을 기다리는 중입니다. 확인을 받거나 요청을 거둔 뒤 주문하세요.`);
+      if (it.qr_state === "wanted") fail("bad_state", `${it.product_name}: 승인자가 견적을 보고 다시 확인하겠다고 했습니다. 견적을 넣고 '견적 확인 요청'을 보내 주세요.`);
       assertMove(it.status, "ordered", it.product_name);
       audit(ctx, "order_item", it.id, "order", it.status, "ordered", it.vendor_name);
       const q = it.vendor_col !== null ? ctx.db.all("quotes").find((x) => x.item_id === it.id && x.column_no === it.vendor_col) : void 0;

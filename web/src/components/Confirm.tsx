@@ -5,7 +5,7 @@ import type { EmailEvent, ReasonScope } from '../../../server/src/types';
 import { api } from '../api/client';
 import { useSession } from '../lib/session';
 
-export interface ConfirmResult { email: boolean; reason: string; mode: string; qty: number; date: string }
+export interface ConfirmResult { email: boolean; reason: string; mode: string; qty: number; date: string; check: boolean }
 
 export interface ConfirmOpts {
   title: string;
@@ -18,6 +18,8 @@ export interface ConfirmOpts {
   /** 이메일 선택: 이벤트(기본값) + 받는 사람 미리보기 */
   /** 이메일도 보내기 (기본 꺼짐): 받는 사람 미리보기 · 받는 사람 설명 */
   email?: { event: EmailEvent; preview: Record<string, unknown>; to?: string };
+  /** 두 번째 선택 체크박스 (예: 행정담당자에게도 이메일) · 기본 꺼짐 */
+  check?: { label: string; desc?: string };
   reason?: { label: string; required?: boolean; placeholder?: string; initial?: string; quick?: ReasonScope };
   modes?: { value: string; label: string; desc: string; danger?: boolean }[];
   qty?: { label: string; initial: number; min: number; max: number; after?: (n: number) => string };
@@ -53,6 +55,7 @@ function ConfirmDialog({ opts, onClose }: { opts: ConfirmOpts; onClose: () => vo
   const [date, setDate] = useState(opts.date?.initial || '');
   // 이메일은 고를 때만: 매번 꺼진 상태로 시작
   const [email, setEmail] = useState<boolean>(false);
+  const [check, setCheck] = useState<boolean>(false);
   const [preview, setPreview] = useState<{ count: number; quota: number; emailCount?: number } | null>(null);
 
   useEffect(() => {
@@ -82,7 +85,7 @@ function ConfirmDialog({ opts, onClose }: { opts: ConfirmOpts; onClose: () => vo
     setBusy(true);
     setError('');
     try {
-      await opts.run({ email: email && !quotaShort, reason: reason.trim(), mode, qty, date });
+      await opts.run({ email: email && !quotaShort, reason: reason.trim(), mode, qty, date, check });
       onClose();
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -149,6 +152,12 @@ function ConfirmDialog({ opts, onClose }: { opts: ConfirmOpts; onClose: () => vo
                   : '체크하지 않으면 이메일은 보내지 않습니다. 사이트 안 알림(홈)에는 표시됩니다.'}
               </span>
             </span>
+          </label>
+        )}
+        {opts.check && (
+          <label className="email-opt check" style={{ alignItems: 'flex-start' }}>
+            <input type="checkbox" checked={check} onChange={(e) => setCheck(e.target.checked)} />
+            <span><b>{opts.check.label}</b>{opts.check.desc && <><br /><span className="small muted">{opts.check.desc}</span></>}</span>
           </label>
         )}
         {opts.warn && <div className="err" role="alert">{opts.warn}</div>}

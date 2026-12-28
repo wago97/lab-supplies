@@ -28,7 +28,7 @@ function requireRole(ctx: Ctx, it: OrderItem) {
 }
 
 export function approve(ctx: Ctx, p: any) {
-  const lines: { id: string; quantity?: unknown; approver_price?: unknown }[] = Array.isArray(p?.lines) ? p.lines : [];
+  const lines: { id: string; quantity?: unknown; approver_price?: unknown; quote_review?: unknown }[] = Array.isArray(p?.lines) ? p.lines : [];
   if (!lines.length) fail('bad_input', '승인할 품목을 고르세요.');
   const at = kstIso(ctx.now);
   const done = lines.map((l) => {
@@ -48,11 +48,16 @@ export function approve(ctx: Ctx, p: any) {
     }
     const ap = num(l.approver_price);
     if (ap !== null) patch.approver_price = ap;
+    // 견적을 받은 뒤 승인자가 다시 확인하겠다고 고른 품목: 행정이 견적 확인 요청을 보내고 승인받기 전에는 주문하지 않는다
+    if (l.quote_review === true || p.quote_review === true) Object.assign(patch, { qr_state: 'wanted', qr_note: '', qr_amount: null, qr_at: at, qr_by: '' });
+    else if (it.qr_state) Object.assign(patch, { qr_state: '' });
     audit(ctx, 'order_item', it.id, 'approve', it.status, 'quote_wait', q !== null && q !== it.quantity ? `수량 ${it.quantity} → ${q}` : '');
     return patchItem(ctx, it.id, patch);
   });
   const sent = notifyItems(ctx, 'approve', done, !!p.email);
-  return { items: done, ...sent };
+  // 행정담당자에게: 승인한 품목을 견적 요청으로 모아 알림 (이메일은 고를 때만, 한 통으로)
+  const toOfficer = notifyItems(ctx, 'quote_request', done, !!p.email_officer);
+  return { items: done, ...sent, emailed: (sent.emailed || 0) + (toOfficer.emailed || 0) };
 }
 
 /** 수정 요청 (승인 대기 → 신청자) · 반송 건을 신청자에게 전달 */

@@ -7,7 +7,7 @@ import { uniq } from '../util';
 
 export type NoticeEvent =
   | 'submit' | 'approve' | 'revise' | 'reject' | 'forward' | 'admin_revise' | 'admin_reject'
-  | 'head_edit' | 'head_reject' | 'ordered' | 'received' | 'quote_review' | 'quote_ok' | 'quote_reject';
+  | 'head_edit' | 'head_reject' | 'ordered' | 'received' | 'quote_review' | 'quote_ok' | 'quote_reject' | 'quote_request';
 
 const TITLES: Record<NoticeEvent, string> = {
   submit: '승인 요청이 들어왔습니다',
@@ -22,6 +22,7 @@ const TITLES: Record<NoticeEvent, string> = {
   ordered: '주문이 완료되었습니다',
   received: '물품이 입고되었습니다',
   quote_review: '견적 금액 확인을 요청했습니다',
+  quote_request: '승인된 품목의 견적을 요청합니다',
   quote_ok: '승인자가 견적 금액을 확인했습니다',
   quote_reject: '승인자가 견적을 보고 반려했습니다',
 };
@@ -38,11 +39,15 @@ export function noticesFor(ctx: Ctx, ev: NoticeEvent, items: OrderItem[], reason
       case 'head_edit':
       case 'head_reject': userIds = uniq([it.requester_id, it.approver_id].filter(Boolean)); break;
       case 'quote_review': userIds = approverIdsOf(ctx.db, it); break;
-      case 'quote_ok': userIds = officerIds(ctx); break;
+      case 'quote_ok':
+      case 'quote_request': userIds = officerIds(ctx); break;
       case 'quote_reject': userIds = uniq([it.requester_id, ...officerIds(ctx)]); break;
       default: userIds = [it.requester_id];
     }
-    const lines = [itemLine(it) + (reason ? ` — ${reason}` : '')];
+    const where = it.kind === 'personal' ? `개인 · ${ctx.db.get('teams', it.team_id)?.name || ''}` : `공용 · ${ctx.db.get('sites', it.site_id)?.name || ''}`;
+    const lines = [ev === 'quote_request'
+      ? `${itemLine(it)} — ${where} · 신청 ${ctx.db.get('users', it.requester_id)?.name || ''}${it.qr_state === 'wanted' ? ' · 견적 받은 뒤 승인자 재확인' : ''}`
+      : itemLine(it) + (reason ? ` — ${reason}` : '')];
     return { userIds, kind: ev, title: TITLES[ev], lines, itemId: it.id };
   });
 }

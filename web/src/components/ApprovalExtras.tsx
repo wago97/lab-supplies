@@ -101,10 +101,12 @@ export function DelegationBox({ approverId }: { approverId?: string }) {
 /** 선택 항목 일괄 승인 창: 고른 품목을 다시 확인하고 체크를 꺼서 뺀다 */
 export function PickApprove({ items, amount, effQty, name, selfId, onClose, onApprove }: {
   items: OrderItem[]; amount: (it: OrderItem) => number | null; effQty: (it: OrderItem) => number; name: (id: string) => string; selfId: string;
-  onClose: () => void; onApprove: (xs: OrderItem[], email: boolean) => Promise<unknown>;
+  onClose: () => void; onApprove: (xs: OrderItem[], email: boolean, review?: boolean, officer?: boolean) => Promise<unknown>;
 }) {
   const [on, setOn] = useState<Set<string>>(new Set(items.map((i) => i.id)));
   const [email, setEmail] = useState(false);
+  const [review, setReview] = useState(false);
+  const [officer, setOfficer] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [preview, setPreview] = useState<{ count: number; quota: number } | null>(null);
@@ -141,15 +143,23 @@ export function PickApprove({ items, amount, effQty, name, selfId, onClose, onAp
           <b className="mono">예상 합계 {won(sum(chosen.map(amount)))}{unknown ? ` · 금액 미정 ${unknown}건 제외` : ''}</b>
         </div>
         <label className="email-opt check" style={{ alignItems: 'flex-start' }}>
+          <input type="checkbox" checked={review} onChange={(e) => setReview(e.target.checked)} />
+          <span><b>견적 받은 뒤 내가 다시 확인</b><br /><span className="small muted">행정이 견적을 받으면 내 승인함 ‘견적 확인’에 올라옵니다. 견적가를 보고 승인 · 수량 조정 · 반려한 뒤에 주문됩니다.</span></span>
+        </label>
+        <label className="email-opt check" style={{ alignItems: 'flex-start' }}>
           <input type="checkbox" checked={email && !quotaShort} disabled={!chosen.length || quotaShort} onChange={(e) => setEmail(e.target.checked)} />
           <span><b>이메일도 보내기</b> <span className="small muted">받는 사람: 신청자 {requesters.join(' · ')}</span><br />
             <span className="small muted">{quotaShort ? `오늘 남은 이메일 한도(${preview!.quota}명)가 부족합니다.` : email ? '승인을 누르면 이메일이 발송됩니다.' : '체크하지 않으면 이메일은 보내지 않습니다. 사이트 안 알림(홈)에는 표시됩니다.'}</span></span>
+        </label>
+        <label className="email-opt check" style={{ alignItems: 'flex-start' }}>
+          <input type="checkbox" checked={officer} disabled={!chosen.length} onChange={(e) => setOfficer(e.target.checked)} />
+          <span><b>행정담당자에게 이메일로도 견적 요청 보내기</b><br /><span className="small muted">승인한 품목이 행정담당자 홈 알림에는 늘 올라갑니다. 체크하면 같은 내용을 행정담당자 메일로 한 통에 모아 보냅니다.</span></span>
         </label>
         {err && <div className="err" role="alert">{err}</div>}
         <div className="foot">승인을 눌러야 적용됩니다. 승인하면 최종 주문장으로 넘어가고, 승인자로 내 이름이 기록됩니다. 취소하면 아무것도 바뀌지 않습니다.</div>
         <div className="acts">
           <button ref={cancelRef} className="btn ghost" onClick={onClose} disabled={busy}>취소</button>
-          <button className="btn primary" disabled={!chosen.length || busy} onClick={async () => { setBusy(true); setErr(''); try { await onApprove(chosen, email && !quotaShort); } catch (e: any) { setErr(e.message); setBusy(false); } }}>
+          <button className="btn primary" disabled={!chosen.length || busy} onClick={async () => { setBusy(true); setErr(''); try { await onApprove(chosen, email && !quotaShort, review, officer); } catch (e: any) { setErr(e.message); setBusy(false); } }}>
             {busy ? '처리 중…' : `${chosen.length}건 승인`}
           </button>
         </div>

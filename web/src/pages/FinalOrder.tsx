@@ -84,8 +84,9 @@ export function FinalOrder() {
   const ready = active.filter((i) => i.vendor_name && i.unit_price !== null);
   const selReady = ready.filter((i) => sel.has(i.id));
   // 견적 확인(승인자 재승인): 기다리는 품목은 주문에서 뺀다
-  const selOrder = selReady.filter((i) => i.qr_state !== 'requested');
+  const selOrder = selReady.filter((i) => i.qr_state !== 'requested' && i.qr_state !== 'wanted');
   const selWaiting = selReady.filter((i) => i.qr_state === 'requested');
+  const selWanted = selReady.filter((i) => i.qr_state === 'wanted');
   const qrChanged = (i: OrderItem) => i.qr_state === 'approved' && i.qr_amount !== null && i.unit_price !== null && i.qr_amount !== i.unit_price * i.quantity;
   const budgetFor = useBudgetFor();
   const amt = (i: OrderItem) => ({ kind: i.kind, team_id: i.team_id, site_id: i.site_id, amount: (i.unit_price ?? 0) * i.quantity });
@@ -142,7 +143,7 @@ export function FinalOrder() {
     confirm({
       title: `선택한 ${selOrder.length}건을 주문 처리할까요?`,
       wide: selOrder.length > 5,
-      warn: [selWaiting.length ? `승인자 견적 확인을 기다리는 ${selWaiting.length}건은 빼고 주문합니다.` : '', ...budgetFor(selOrder.map(amt)).filter((b) => b.over).map((b) => `${b.label} 이번 달 예산을 ${won(b.sum - b.budget!)} 넘습니다.`)].filter(Boolean).join(' ') || undefined,
+      warn: [selWaiting.length ? `승인자 견적 확인을 기다리는 ${selWaiting.length}건은 빼고 주문합니다.` : '', selWanted.length ? `승인자가 견적을 보고 다시 확인하겠다고 한 ${selWanted.length}건은 빼고 주문합니다. ‘견적 확인 요청’을 보내 주세요.` : '', ...budgetFor(selOrder.map(amt)).filter((b) => b.over).map((b) => `${b.label} 이번 달 예산을 ${won(b.sum - b.budget!)} 넘습니다.`)].filter(Boolean).join(' ') || undefined,
       lines: [`업체 확정 품목 ${selOrder.length}건 · 합계 ${won(sum(selOrder.map((i) => i.unit_price! * i.quantity)))}`, ...selOrder.map((i) => `· ${i.item_no} ${i.product_name} × ${i.quantity} — ${i.vendor_name} ${won(i.unit_price! * i.quantity)}${i.qr_state === 'approved' ? ' · 승인자 견적 확인함' : ''}${qrChanged(i) ? ' (확인 뒤 금액 바뀜)' : ''}`),
         '— 이번 달 팀 · 사이트 예산 (진행 중 · 승인 대기 포함) —', ...budgetFor(selOrder.map(amt)).map(budgetText),
         `주문일 ${orderDate}로 기록됩니다.`, '입고 대기 목록으로 넘어가고, 주문자의 홈 알림에 표시됩니다.', '발주 리스트 엑셀은 주문 처리 뒤 ‘발주 리스트 엑셀 받기’에서 받을 수 있습니다.'],
@@ -278,6 +279,7 @@ export function FinalOrder() {
                         {it.requester_id === it.approver_id && <Tag bg="#E7ECF7" fg="#001871">본인 승인</Tag>}
                         {it.acted_for && <Tag bg="#F9F5EC" fg="#5C4425">대리 승인 · {name(it.approver_id)} ({name(it.acted_for)} 대신)</Tag>}
                       </div>
+                      {it.qr_state === 'wanted' && (it.status === 'quote_wait' || it.status === 'quoting') && <span className="tag5" style={{ background: '#FFF4D6', border: '1px solid #EFD58F', color: '#7A4D00', marginTop: 2 }}>승인자가 견적을 보고 다시 확인 원함 · 견적을 넣고 ‘견적 확인 요청’을 보내 주세요</span>}
                       {it.qr_state === 'requested' && (it.status === 'quote_wait' || it.status === 'quoting') && <span className="tag5" style={{ background: '#FFF4D6', border: '1px solid #EFD58F', color: '#7A4D00', marginTop: 2 }}>승인자 견적 확인 대기 · {mmdd(it.qr_at)} 요청</span>}
                       {it.status === 'rejected' && it.qr_by && <span className="tag5" style={{ background: '#FDECEA', border: '1px solid #F3C7C1', color: '#8A1C12', marginTop: 2 }}>{name(it.qr_by)} 견적 보고 반려 · {mmdd(it.qr_at)} · “{it.decision_reason}”</span>}
                       {it.qr_state === 'approved' && it.status !== 'rejected' && <span className="tag5" style={{ background: qrChanged(it) ? '#FDECEA' : '#E8F4EC', border: `1px solid ${qrChanged(it) ? '#F3C7C1' : '#BFDCC8'}`, color: qrChanged(it) ? '#8A1C12' : '#1E5C35', marginTop: 2 }}>{name(it.qr_by)} 견적 확인 · {mmdd(it.qr_at)}{it.qr_from_qty !== null ? ` · 수량 ${it.qr_from_qty} → ${it.quantity}` : ''}{qrChanged(it) ? ' · 그 뒤 금액이 바뀜, 다시 요청하세요' : ''}</span>}

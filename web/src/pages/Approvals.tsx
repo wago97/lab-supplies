@@ -54,6 +54,7 @@ export function Approvals() {
   const qrAmt = (it: OrderItem) => (it.unit_price ?? 0) * qrQ(it);
   const qrDelta = sum(qr.map((it) => (it.unit_price ?? 0) * (qrQ(it) - it.quantity)));
   const qrPicked = qr.filter((it) => qrSel.has(it.id));
+  const qrWanted = all.filter((it) => it.qr_state === 'wanted' && (it.status === 'quote_wait' || it.status === 'quoting'));
   const done = all.filter((it) => !['pending', 'revision_requested', 'cart'].includes(it.status) && it.approver_id);
   // 동장: 팀장이 승인한 개인물품 중 내 사이트로 배송되는 견적 단계 품목
   const headSite = kindKey === 'head' || kindKey === 'mgr' ? (s.headSiteIds.includes(id) ? id : '') : '';
@@ -90,9 +91,14 @@ export function Approvals() {
     confirm({
       title: xs.length > 1 ? `${xs.length}건을 승인할까요?` : '이 품목을 승인할까요?',
       wide: xs.length > 5,
-      lines: [...xs.map(line), `승인하면 행정담당자의 최종 주문장(견적 대기)으로 이동합니다. 합계 ${won(sum(xs.map(amount)))}`],
-      email: { event: 'approve', preview: { event: 'approve', ids: xs.map((x) => x.id) } },
-      run: (r) => act('approval.approve', { lines: approveLines(xs), email: r.email }, `${xs.length}건 승인했습니다`).then(() => setSel(new Set())),
+      lines: [...xs.map(line), `승인하면 행정담당자가 업체 견적을 받습니다(최종 주문장 · 견적 대기). 합계 ${won(sum(xs.map(amount)))}`],
+      modes: [
+        { value: 'go', label: '승인 · 견적 받으면 바로 주문', desc: '행정이 가장 싼 견적으로 주문합니다.' },
+        { value: 'review', label: '승인 · 견적 받은 뒤 내가 다시 확인', desc: '행정이 견적을 받으면 내 승인함 ‘견적 확인’에 올라옵니다. 견적가를 보고 승인 · 수량 조정 · 반려한 뒤에 주문됩니다.' },
+      ],
+      email: { event: 'approve', preview: { event: 'approve', ids: xs.map((x) => x.id) }, to: `신청자 ${Array.from(new Set(xs.map((x) => name(x.requester_id)))).join(' · ')}` },
+      check: { label: '행정담당자에게 이메일로도 견적 요청 보내기', desc: '승인한 품목이 행정담당자 홈 알림에는 늘 올라갑니다. 체크하면 같은 내용을 행정담당자 메일로 한 통에 모아 보냅니다.' },
+      run: (r) => act('approval.approve', { lines: approveLines(xs), quote_review: r.mode === 'review', email: r.email, email_officer: r.check }, r.mode === 'review' ? `${xs.length}건 승인했습니다 · 견적을 받으면 다시 확인합니다` : `${xs.length}건 승인했습니다`).then(() => setSel(new Set())),
     });
 
   const reviseOrReject = (xs: OrderItem[], forward = false) =>
@@ -169,7 +175,7 @@ export function Approvals() {
           <h1>승인함</h1>
           <p>
             {kindKey === 'lead' ? `${teamName(id)} 팀원이 요청한 개인물품을 승인합니다.` : `${siteName(id)}로 모이는 공용물품을 승인합니다. 공용물품 관리자와 동장 중 먼저 처리한 사람이 기록됩니다.`}
-            {' '}수량을 고쳐서 승인할 수 있고, 신청 수량은 그대로 남습니다.
+            {' '}수량을 고쳐서 승인할 수 있고, 신청 수량은 그대로 남습니다. <b>승인하면 행정담당자가 업체 견적을 받습니다.</b> 견적가를 보고 다시 정하고 싶으면 승인할 때 ‘견적 받은 뒤 내가 다시 확인’을 고르세요.
           </p>
         </div>
         {scopes.length > 1 && (
@@ -185,7 +191,7 @@ export function Approvals() {
       <DelegationBox />
       {pick && <PickApprove items={pick} amount={amount} effQty={effQty} name={name} selfId={me.user.id}
         onClose={() => setPick(null)}
-        onApprove={(xs, email) => act('approval.approve', { lines: approveLines(xs), email }, `${xs.length}건 승인했습니다`).then(() => { setSel(new Set()); setPick(null); })} />}
+        onApprove={(xs, email, review, officer) => act('approval.approve', { lines: approveLines(xs), quote_review: !!review, email, email_officer: !!officer }, review ? `${xs.length}건 승인했습니다 · 견적을 받으면 다시 확인합니다` : `${xs.length}건 승인했습니다`).then(() => { setSel(new Set()); setPick(null); })} />}
 
       <div className="row between">
         <div className="seg" role="tablist">
@@ -254,6 +260,7 @@ export function Approvals() {
                 })}
               </tbody>
             </table>
+            {qrWanted.length > 0 && <div className="note" style={{ margin: 12 }}>견적을 받는 중인 품목 <b>{qrWanted.length}건</b>: {qrWanted.map((it) => it.product_name).join(', ')} — 행정담당자가 견적을 받으면 여기에 올라옵니다.</div>}
             {q.data && qr.length === 0 && <div className="empty"><b>견적 확인을 기다리는 품목이 없습니다</b>행정담당자가 견적 확인을 요청하면 여기에 보입니다.</div>}
             {qr.length > 0 && <div className="row between" style={{ padding: '12px 16px' }}><span className="small muted">견적 합계</span><b className="mono">{won(sum(qr.map(qrAmt)))}</b></div>}
           </div>
