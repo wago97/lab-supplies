@@ -46,6 +46,9 @@ export function FinalOrder() {
   const [fSite, setFSite] = useState('');
   const [fTeam, setFTeam] = useState('');
   const [fStatus, setFStatus] = useState('');
+  // 위 숫자 카드를 누르면 그 품목만 표에 (all · quote: 견적 단계 · returned · confirmed)
+  const [kpiF, setKpiF] = useState<'' | 'quote' | 'returned' | 'confirmed'>('');
+  const tableRef = useRef<HTMLElement>(null);
   const [fWho, setFWho] = useState('');
   const [search, setSearch] = useState('');
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -75,12 +78,14 @@ export function FinalOrder() {
     }
   }, [q.data, roundId]); // eslint-disable-line
 
+  const hasQuote = (i: OrderItem) => quotes.some((x) => x.item_id === i.id && x.unit_price !== null) || i.unit_price !== null;
   const term = search.trim().toLowerCase();
   const shown = items.filter((it) =>
     (!kind || it.kind === kind) && (!fSite || it.site_id === fSite) && (!fTeam || it.team_id === fTeam) && (!fWho || it.requester_id === fWho) &&
     (!fStatus || (fStatus === 'returned' ? !!it.admin_return_mode : it.status === fStatus)) &&
+    (!kpiF || (kpiF === 'quote' ? (it.status === 'quote_wait' || it.status === 'quoting') : kpiF === 'returned' ? returned.includes(it) : it.unit_price !== null && ['quote_wait', 'quoting', 'ordered', 'received'].includes(it.status))) &&
     (!term || `${it.product_name} ${it.cat_no} ${it.item_no} ${name(it.requester_id)} ${name(it.approver_id)}`.toLowerCase().includes(term)))
-    .sort((a, b) => (a.item_no || 'z').localeCompare(b.item_no || 'z'));
+    .sort((a, b) => (kpiF === 'quote' ? Number(hasQuote(a)) - Number(hasQuote(b)) : 0) || (a.item_no || 'z').localeCompare(b.item_no || 'z'));
   const requesters = Array.from(new Set(items.map((i) => i.requester_id)));
   const ready = active.filter((i) => i.vendor_name && i.unit_price !== null);
   const selReady = ready.filter((i) => sel.has(i.id));
@@ -94,7 +99,9 @@ export function FinalOrder() {
   const selBudget = budgetFor((selReady.length ? selReady : ready).map(amt));
   const quoted = active.filter((i) => quotes.some((x) => x.item_id === i.id && x.unit_price !== null) || i.unit_price !== null).length;
   const confirmedTotal = sum(items.filter((i) => i.unit_price !== null && ['quote_wait', 'quoting', 'ordered', 'received'].includes(i.status)).map((i) => i.unit_price! * i.quantity));
-  const filtersOn = !!(kind || fSite || fTeam || fStatus || fWho || term);
+  const filtersOn = !!(kind || fSite || fTeam || fStatus || fWho || term || kpiF);
+  const clearFilters = () => { setKind(''); setFSite(''); setFTeam(''); setFStatus(''); setFWho(''); setSearch(''); setKpiF(''); };
+  const pickKpi = (k: '' | 'quote' | 'returned' | 'confirmed') => { clearFilters(); setKpiF(k === kpiF ? '' : k); setTimeout(() => tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0); };
 
   const vendors = useMemo(() => {
     const m = new Map<string, OrderItem[]>();
@@ -211,10 +218,10 @@ export function FinalOrder() {
         <BudgetTable />
       </details>
       <div className="grid4">
-        <div className="kpi"><span className="l">품목</span><span className="v">{items.length}</span><span className="s">공용 {items.filter((i) => i.kind === 'common').length} · 개인 {items.filter((i) => i.kind === 'personal').length}</span></div>
-        <div className="kpi"><span className="l" style={{ color: '#3F2D8F' }}>견적 입력</span><span className="v">{quoted} / {active.length}</span><span className="s">견적 단계 품목 중</span></div>
-        <div className="kpi" style={{ borderColor: '#E2BFD9' }}><span className="l" style={{ color: '#82206B' }}>승인자에게 돌려보냄</span><span className="v">{returned.length}건</span><span className="s">수정 요청 · 반려</span></div>
-        <div className="kpi"><span className="l" style={{ color: '#001871' }}>확정 금액</span><span className="v mono" style={{ fontSize: 24 }}>{won(confirmedTotal)}</span><span className="s">업체 확정 품목 합계</span></div>
+        <button className="kpi" aria-pressed={!filtersOn} title="누르면 아래 표에 이 차수 품목을 모두 보여 줍니다" onClick={() => pickKpi('')}><span className="l">품목</span><span className="v">{items.length}</span><span className="s">공용 {items.filter((i) => i.kind === 'common').length} · 개인 {items.filter((i) => i.kind === 'personal').length}</span></button>
+        <button className="kpi" aria-pressed={kpiF === 'quote'} title="누르면 견적 단계 품목만 (견적 없는 품목 먼저)" onClick={() => pickKpi('quote')}><span className="l" style={{ color: '#3F2D8F' }}>견적 입력</span><span className="v">{quoted} / {active.length}</span><span className="s">견적 단계 품목 중{active.length - quoted > 0 ? ` · 견적 없음 ${active.length - quoted}건` : ''}</span></button>
+        <button className="kpi" aria-pressed={kpiF === 'returned'} title="누르면 승인자에게 돌려보낸 품목만" style={{ borderColor: kpiF === 'returned' ? undefined : '#E2BFD9' }} onClick={() => pickKpi('returned')}><span className="l" style={{ color: '#82206B' }}>승인자에게 돌려보냄</span><span className="v">{returned.length}건</span><span className="s">수정 요청 · 반려</span></button>
+        <button className="kpi" aria-pressed={kpiF === 'confirmed'} title="누르면 업체 · 단가가 정해진 품목만" onClick={() => pickKpi('confirmed')}><span className="l" style={{ color: '#001871' }}>확정 금액</span><span className="v mono" style={{ fontSize: 24 }}>{won(confirmedTotal)}</span><span className="s">업체 확정 품목 합계</span></button>
       </div>
 
       <section className="card pad col" style={{ gap: 12 }}>
@@ -227,11 +234,11 @@ export function FinalOrder() {
           <input className="input sm grow" style={{ maxWidth: 320 }} placeholder="품목명 · Cat# · 주문자 · 승인자 검색" value={search} onChange={(e) => setSearch(e.target.value)} />
           <button className="btn sm" style={{ border: '1px dashed #A9B4D6', background: '#F7F9FD', color: '#001871' }} onClick={() => setExtraCols((n) => n + 1)} disabled={colCount >= 12}>+ 업체 열 추가</button>
         </div>
-        {filtersOn && <div className="row small" style={{ background: '#E7ECF7', borderRadius: 8, padding: '8px 12px' }}>{items.length}건 중 {shown.length}건 표시 · 업체별 합계와 주문 처리는 전체 품목 기준입니다. <button className="link-btn" onClick={() => { setKind(''); setFSite(''); setFTeam(''); setFStatus(''); setFWho(''); setSearch(''); }}>필터 지우기</button></div>}
+        {filtersOn && <div className="row small" style={{ background: '#E7ECF7', borderRadius: 8, padding: '8px 12px' }}>{kpiF && <b style={{ marginRight: 6 }}>{kpiF === 'quote' ? '견적 단계 품목' : kpiF === 'returned' ? '승인자에게 돌려보낸 품목' : '업체 확정 품목'}만 보는 중 ·</b>}{items.length}건 중 {shown.length}건 표시 · 업체별 합계와 주문 처리는 전체 품목 기준입니다. <button className="link-btn" onClick={clearFilters}>{kpiF ? '모두 보기' : '필터 지우기'}</button></div>}
       </section>
 
       <datalist id="vendor-names">{(q.data?.vendorNames || []).map((v) => <option key={v.id} value={v.name} />)}</datalist>
-      <section className="card clip">
+      <section className="card clip" ref={tableRef} style={{ scrollMarginTop: 16 }}>
         <div className="note" style={{ margin: '16px 24px 0', background: '#F7F9FD', color: '#2A3A6E' }}>
           <Icon name="pencil" size={14} /> <b>업체 이름은 머리글 칸에 직접 입력합니다.</b> 한 번 쓴 이름은 다음 차수에 자동완성으로 뜹니다. 확정 업체 칸에도 바로 적을 수 있습니다.<br />
           품목 아래 <b>기준 금액</b>은 승인자가 조율할 때 본 금액입니다 (지난 주문 → 신청자 견적 → 승인자 입력 순). 없으면 ‘미정’으로 올라오니 견적을 받아 입력합니다. 단가를 넣으면 최저가가 기본 확정 업체가 되고, 칸을 눌러 다른 업체로 바꿀 수 있습니다.
