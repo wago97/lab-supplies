@@ -81,7 +81,7 @@ export function FinalOrder() {
   const hasQuote = (i: OrderItem) => quotes.some((x) => x.item_id === i.id && x.unit_price !== null) || i.unit_price !== null;
   const term = search.trim().toLowerCase();
   const shown = items.filter((it) =>
-    (!kind || it.kind === kind) && (!fSite || it.site_id === fSite) && (!fTeam || it.team_id === fTeam) && (!fWho || it.requester_id === fWho) &&
+    (!kind || it.kind === kind) && (!fSite || it.site_id === fSite) && (!fTeam || (it.kind === 'personal' && it.team_id === fTeam)) && (!fWho || it.requester_id === fWho) &&
     (!fStatus || (fStatus === 'returned' ? !!it.admin_return_mode : it.status === fStatus)) &&
     (!kpiF || (kpiF === 'quote' ? (it.status === 'quote_wait' || it.status === 'quoting') : kpiF === 'returned' ? returned.includes(it) : it.unit_price !== null && ['quote_wait', 'quoting', 'ordered', 'received'].includes(it.status))) &&
     (!term || `${it.product_name} ${it.cat_no} ${it.item_no} ${name(it.requester_id)} ${name(it.approver_id)}`.toLowerCase().includes(term)))
@@ -89,6 +89,10 @@ export function FinalOrder() {
   const requesters = Array.from(new Set(items.map((i) => i.requester_id)));
   const ready = active.filter((i) => i.vendor_name && i.unit_price !== null);
   const selReady = ready.filter((i) => sel.has(i.id));
+  const readyShown = ready.filter((i) => shown.includes(i));
+  const [openVendor, setOpenVendor] = useState('');
+  // 필터를 바꾸면 안 보이게 된 품목은 선택에서 뺀다 (보이지 않는 품목이 함께 주문되지 않게)
+  useEffect(() => { setSel((x) => { const ids = new Set(shown.map((i) => i.id)); const n = new Set(Array.from(x).filter((id) => ids.has(id))); return n.size === x.size ? x : n; }); }, [kind, fSite, fTeam, fStatus, fWho, term, kpiF]); // eslint-disable-line
   // 견적 확인(승인자 재승인): 기다리는 품목은 주문에서 뺀다
   const selOrder = selReady.filter((i) => i.qr_state !== 'requested' && i.qr_state !== 'wanted');
   const selWaiting = selReady.filter((i) => i.qr_state === 'requested');
@@ -96,7 +100,7 @@ export function FinalOrder() {
   const qrChanged = (i: OrderItem) => i.qr_state === 'approved' && i.qr_amount !== null && i.unit_price !== null && i.qr_amount !== i.unit_price * i.quantity;
   const budgetFor = useBudgetFor();
   const amt = (i: OrderItem) => ({ kind: i.kind, team_id: i.team_id, site_id: i.site_id, amount: (i.unit_price ?? 0) * i.quantity });
-  const selBudget = budgetFor((selReady.length ? selReady : ready).map(amt));
+  const selBudget = budgetFor((selReady.length ? selReady : readyShown).map(amt));
   const quoted = active.filter((i) => quotes.some((x) => x.item_id === i.id && x.unit_price !== null) || i.unit_price !== null).length;
   const confirmedTotal = sum(items.filter((i) => i.unit_price !== null && ['quote_wait', 'quoting', 'ordered', 'received'].includes(i.status)).map((i) => i.unit_price! * i.quantity));
   const filtersOn = !!(kind || fSite || fTeam || fStatus || fWho || term || kpiF);
@@ -247,7 +251,7 @@ export function FinalOrder() {
           <table className="tbl" style={{ minWidth: 760 + colCount * 150 }}>
             <thead>
               <tr>
-                <th style={{ width: 40 }}><input type="checkbox" aria-label="주문 가능 품목 모두 선택" checked={ready.length > 0 && selReady.length === ready.length} onChange={(e) => setSel(e.target.checked ? new Set(ready.map((i) => i.id)) : new Set())} style={{ width: 18, height: 18 }} /></th>
+                <th style={{ width: 40 }}><input type="checkbox" aria-label="주문 가능 품목 모두 선택" checked={readyShown.length > 0 && readyShown.every((i) => sel.has(i.id))} onChange={(e) => setSel(e.target.checked ? new Set(readyShown.map((i) => i.id)) : new Set())} title={filtersOn ? '지금 보이는 품목 중 주문 가능한 것만 고릅니다' : ''} style={{ width: 18, height: 18 }} /></th>
                 <th>품목</th>
                 <th className="right">수량</th>
                 {colNos.map((n) => (
@@ -374,23 +378,40 @@ export function FinalOrder() {
           <h2>업체별 확정 내역</h2>
           {vendors.length === 0 && <span className="muted small">아직 업체를 확정한 품목이 없습니다.</span>}
           {vendors.map(([v, rows]) => (
-            <div key={v} className="row between" style={{ borderBottom: '1px solid #ECE8DE', padding: '8px 0' }}>
-              <span><b>{v}</b> <span className="small muted">{rows.length}품목</span></span>
-              <span className="row"><b className="mono">{won(sum(rows.map((i) => i.unit_price! * i.quantity)))}</b>
-                <button className="btn outline sm" onClick={() => downloadPo(rows, false, `발주리스트_${roundName.replace(/\s/g, '')}_${v}_${ymd()}.xlsx`)}>발주 리스트 엑셀</button></span>
+            <div key={v} style={{ borderBottom: '1px solid #ECE8DE', padding: '8px 0' }}>
+              <div className="row between">
+                <span><b>{v}</b> <button className="link-btn small" aria-expanded={openVendor === v} title="누르면 이 업체로 확정한 품목을 봅니다" onClick={() => setOpenVendor(openVendor === v ? '' : v)}>{rows.length}품목 {openVendor === v ? '▲' : '▼'}</button></span>
+                <span className="row"><b className="mono">{won(sum(rows.map((i) => i.unit_price! * i.quantity)))}</b>
+                  <button className="btn outline sm" onClick={() => downloadPo(rows, false, `발주리스트_${roundName.replace(/\s/g, '')}_${v}_${ymd()}.xlsx`)}>발주 리스트 엑셀</button></span>
+              </div>
+              {openVendor === v && (
+                <table className="tbl" style={{ marginTop: 8, background: '#FAF8F3', borderRadius: 10 }}>
+                  <thead><tr><th>품목 번호</th><th>품목</th><th>구분</th><th className="right">수량</th><th className="right">단가</th><th className="right">금액</th><th>납기</th><th>상태</th></tr></thead>
+                  <tbody>{rows.slice().sort((a, b) => (a.item_no || '').localeCompare(b.item_no || '')).map((i) => (
+                    <tr key={i.id}>
+                      <td className="mono small">{i.item_no || '—'}</td>
+                      <td><button className="link-btn" style={{ color: '#141A2E', textDecoration: 'none', fontWeight: 600, textAlign: 'left' }} onClick={() => openDrawer(i.id)}>{i.product_name}</button><div className="sub"><span className="mono">{i.cat_no || 'Cat# 없음'}</span>{i.size ? ` · ${i.size}` : ''} · 신청 {name(i.requester_id)}</div></td>
+                      <td className="small">{i.kind === 'common' ? `공용 · ${siteName(i.site_id)}` : `개인 · ${teamName(i.team_id)}`}</td>
+                      <td className="num">{i.quantity}</td>
+                      <td className="num">{won(i.unit_price)}</td>
+                      <td className="num bold">{won(i.unit_price! * i.quantity)}</td>
+                      <td className="small">{i.lead_time || '—'}</td>
+                      <td><StatusChip status={i.status} />{i.qr_state === 'requested' && <div className="sub">승인자 확인 대기</div>}{i.qr_state === 'wanted' && <div className="sub">견적 확인 요청 필요</div>}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              )}
             </div>
           ))}
           <div className="row between" style={{ borderTop: '2px solid #141A2E', paddingTop: 8 }}><span className="bold">합계</span><b className="mono" style={{ fontSize: 18 }}>{won(sum(vendors.flatMap(([, r]) => r.map((i) => i.unit_price! * i.quantity))))}</b></div>
         </section>
         <section className="col" style={{ gap: 12, flex: '1 1 320px', background: '#001871', color: '#fff', borderRadius: 16, padding: 24 }}>
           <h2 style={{ color: '#fff' }}>주문 처리</h2>
-          <div style={{ background: '#fff', borderRadius: 10, padding: 8 }}><div className="small bold" style={{ color: '#001871', margin: '0 0 4px 2px' }}>{selReady.length ? '선택한 품목' : '확정 품목 전체'}의 팀 · 사이트 이번 달 예산</div><BudgetChips rows={selBudget} /></div>
-          <p className="small" style={{ margin: 0, color: '#D3DAF0' }}>견적가를 승인자(팀장 · 공용물품 관리자)에게 다시 확인받으려면 품목을 골라 ‘견적 확인 요청’을 누르세요. 승인자가 승인 · 수량 조정 · 반려하면 여기에 표시됩니다.</p>
-          <p className="small" style={{ margin: 0, color: '#D3DAF0' }}>선택한 {selReady.length}건을 확정 업체로 주문합니다. 주문일이 기록되고 입고 대기 목록으로 넘어갑니다. 주문자에게는 홈 알림으로 알리고, 이메일은 확인 창에서 고를 때만 보냅니다. (확정된 품목 {ready.length}건)</p>
+          <div style={{ background: '#fff', borderRadius: 10, padding: 8 }}><div className="small bold" style={{ color: '#001871', margin: '0 0 4px 2px' }}>{selReady.length ? `선택한 ${selReady.length}건 · ${won(sum(selReady.map((i) => i.unit_price! * i.quantity)))}` : filtersOn ? '지금 보이는 확정 품목' : '확정 품목 전체'}의 팀 · 사이트 이번 달 예산</div>{selBudget.length ? <BudgetChips rows={selBudget} /> : <div className="small muted" style={{ padding: '2px 4px' }}>확정된 품목이 없습니다.</div>}</div>
           <label className="field" style={{ maxWidth: 220 }}><span className="lbl" style={{ color: '#D3DAF0' }}>주문일</span><input className="input" type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} style={{ background: '#0D2580', borderColor: '#3A4F9A', color: '#fff' }} /></label>
           <div className="row">
-            <button className="btn sm" style={{ background: 'transparent', border: '1px solid #3A4F9A', color: '#D3DAF0' }} disabled={!ready.length} onClick={() => setSel(new Set(ready.map((i) => i.id)))}>확정 품목 모두 고르기</button>
-            <button className="btn sm" style={{ background: 'transparent', border: '1px solid #EFD58F', color: '#FFE7A8' }} disabled={!selReady.length} onClick={reviewDialog}>선택 {selReady.length}건 견적 확인 요청</button>
+            <button className="btn sm" style={{ background: 'transparent', border: '1px solid #3A4F9A', color: '#D3DAF0' }} disabled={!readyShown.length} onClick={() => setSel(new Set(readyShown.map((i) => i.id)))}>{filtersOn ? `보이는 확정 품목 모두 고르기 (${readyShown.length})` : '확정 품목 모두 고르기'}</button>
+            <button className="btn sm" style={{ background: 'transparent', border: '1px solid #EFD58F', color: '#FFE7A8' }} disabled={!selReady.length} title="견적가를 승인자(팀장 · 공용물품 관리자)에게 다시 확인받습니다. 승인 · 수량 조정 · 반려 결과는 품목에 표시됩니다." onClick={reviewDialog}>선택 {selReady.length}건 견적 확인 요청</button>
             {selWaiting.length > 0 && <button className="btn sm" style={{ background: 'transparent', border: '1px solid #3A4F9A', color: '#D3DAF0' }} onClick={cancelReview}>확인 요청 거두기 {selWaiting.length}</button>}
             <button className="btn" style={{ background: '#fff', color: '#001871' }} disabled={!selOrder.length} onClick={orderDialog}>선택 {selOrder.length}건 주문 처리</button>
           </div>
