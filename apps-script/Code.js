@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-28
+// 물품 관리 API · 2026-12-28 13:49 (한국 시간) · 서버 버전 66160862
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -31,6 +31,9 @@ var LabApp = (() => {
     onEdit: () => onEdit,
     setup: () => setup
   });
+
+  // server/src/version.ts
+  var SERVER_VERSION = "66160862";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -3306,6 +3309,7 @@ ${ctx.appUrl}` });
     const admin = isAdminish(ctx.scope);
     const byOrder = (xs) => xs.slice().sort((a, b) => a.sort_order - b.sort_order);
     return {
+      server_version: SERVER_VERSION,
       user: ctx.user,
       scope: ctx.scope,
       settings: getSettings(ctx),

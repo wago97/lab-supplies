@@ -1,5 +1,6 @@
 // 요청 하나를 처리: 세션 확인 → 권한 계산 → 처리기 (쓰기는 잠금 안에서)
 import type { Db } from './db';
+import { SERVER_VERSION } from './version';
 import type { Ctx, Mailer } from './ctx';
 import type { MeResponse, User } from './types';
 import { AppError, kstIso, randomToken } from './util';
@@ -152,6 +153,7 @@ export function bootstrap(ctx: Ctx): MeResponse {
   const admin = isAdminish(ctx.scope);
   const byOrder = <T extends { sort_order: number }>(xs: T[]) => xs.slice().sort((a, b) => a.sort_order - b.sort_order);
   return {
+    server_version: SERVER_VERSION,
     user: ctx.user,
     scope: ctx.scope,
     settings: getSettings(ctx),

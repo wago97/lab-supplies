@@ -187,6 +187,8 @@ export interface Scope {
 }
 
 export interface MeResponse {
+  /** 서버(Apps Script) 버전 */
+  server_version?: string;
   user: User;
   scope: Scope;
   settings: AppSettings;

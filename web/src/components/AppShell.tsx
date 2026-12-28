@@ -121,11 +121,25 @@ export function AppShell() {
           )}
           <p className="help">역할에 따라 메뉴가 달라집니다. 승인함 · 입고는 팀장 · 공용물품 관리자 · 동장, 최종 주문장 · 알림 보내기 · 보관 신청 승인은 행정담당자와 사이트 관리자에게 보입니다.</p>
           <p className="help mono" style={{ marginTop: 4 }}>버전 {__BUILD__}</p>
+          <ServerVersion v={me.server_version} />
         </nav>
         <main className="main">
           <Outlet />
         </main>
       </div>
     </div>
+  );
+}
+
+/** 서버(Apps Script) 버전: 최신 Code.js와 같으면 ✓, 다르면 갱신 안내 (테스트 페이지에서는 숨김) */
+function ServerVersion({ v }: { v?: string }) {
+  if (import.meta.env.VITE_API_MODE === 'mock' || v === '__GAS_VERSION__' || !__GAS_LATEST__) return null;
+  if (!v) return <p className="help mono" style={{ marginTop: 2, color: '#B42318', fontWeight: 700 }} title="예전 Code.gs에는 서버 버전이 없습니다. 새 Code.js를 붙여넣고 '새 버전'으로 배포하세요.">서버 버전 없음 — Code.gs 갱신 필요 (최신 {__GAS_LATEST__})</p>;
+  const ok = v === __GAS_LATEST__;
+  return (
+    <p className="help mono" style={{ marginTop: 2, color: ok ? undefined : '#B42318', fontWeight: ok ? undefined : 700 }}
+      title={ok ? 'Apps Script(Code.gs)가 최신입니다' : `Apps Script(Code.gs)가 최신이 아닙니다. 최신 ${__GAS_LATEST__} · 지금 ${v}. 새 Code.js를 붙여넣고 '새 버전'으로 배포하세요.`}>
+      서버 {v} {ok ? '✓ 최신' : `· 최신 ${__GAS_LATEST__}과 다름 — Code.gs 갱신 필요`}
+    </p>
   );
 }
