@@ -1,7 +1,7 @@
 // 요청 하나를 처리: 세션 확인 → 권한 계산 → 처리기 (쓰기는 잠금 안에서)
 import type { Db } from './db';
 import { SERVER_VERSION } from './version';
-import type { Ctx, Mailer } from './ctx';
+import type { Ctx, Mailer, OcrFn } from './ctx';
 import type { MeResponse, User } from './types';
 import { AppError, kstIso, randomToken } from './util';
 import { computeScope } from './domain/scope';
@@ -32,6 +32,7 @@ export interface Env {
   verifyIdToken(idToken: string): string | null;
   now(): Date;
   appUrl: string;
+  ocr?: OcrFn;
   /** mock 모드에서만: 사용자 id로 바로 로그인 */
   allowDevLogin?: boolean;
 }
@@ -86,6 +87,7 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   receivingList: R(receiving.list),
   'receive.full': W(receiving.full),
   'receive.lines': W(receiving.lines),
+  'receive.ocr': W(receiving.ocr),
   'receive.setExpected': W(receiving.setExpected),
   'receive.partial': W(receiving.partial),
   'receive.undo': W(receiving.undo),
@@ -174,7 +176,7 @@ export function bootstrap(ctx: Ctx): MeResponse {
 }
 
 function makeCtx(env: Env, user: User): Ctx {
-  return { db: env.db, mailer: env.mailer, now: env.now(), user, scope: computeScope(env.db, user, env.now()), appUrl: env.appUrl };
+  return { db: env.db, mailer: env.mailer, ocr: env.ocr, now: env.now(), user, scope: computeScope(env.db, user, env.now()), appUrl: env.appUrl };
 }
 
 function findActiveUser(env: Env, by: { id?: string; email?: string }): User | undefined {

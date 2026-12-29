@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-29 16:31 (한국 시간) · 서버 버전 cc5a0da9
+// 물품 관리 API · 2026-12-29 16:39 (한국 시간) · 서버 버전 22b1a473
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -23,6 +23,7 @@ var LabApp = (() => {
   // server/gas/entry.ts
   var entry_exports = {};
   __export(entry_exports, {
+    authorize: () => authorize,
     clearCache: () => clearCache,
     dailyJobs: () => dailyJobs2,
     doGet: () => doGet,
@@ -33,7 +34,7 @@ var LabApp = (() => {
   });
 
   // server/src/version.ts
-  var SERVER_VERSION = "cc5a0da9";
+  var SERVER_VERSION = "22b1a473";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -469,7 +470,8 @@ ${ctx.appUrl}` });
       qr_note: "s",
       qr_from_qty: "n",
       exp_name: "s",
-      exp_purpose: "s"
+      exp_purpose: "s",
+      receipt_photo: "s"
     },
     quotes: { id: "s", item_id: "s", column_no: "n", unit_price: "n", note: "s", lead_days: "n", source: "s", import_file: "s", updated_by: "s", updated_at: "s" },
     round_vendor_columns: { id: "s", round_id: "s", column_no: "n", vendor_name: "s" },
@@ -1772,7 +1774,7 @@ ${ctx.appUrl}` });
   function check(ctx, it) {
     if (!canReceive(ctx.scope, it)) fail("forbidden", `${it.product_name}: 입고 처리 범위가 아닙니다.`);
   }
-  function receiveQty(ctx, it, qty, mode = "wait") {
+  function receiveQty(ctx, it, qty, mode = "wait", opts = {}) {
     if (it.status !== "ordered") fail("bad_state", `${it.product_name}: 주문 완료 품목만 수령할 수 있습니다.`);
     if (!(qty > 0) || qty > 1e5) fail("bad_input", `${it.product_name}: 수령 수량은 1 이상이어야 합니다.`);
     const remain = it.quantity - (it.received_qty || 0);
@@ -1792,8 +1794,9 @@ ${ctx.appUrl}` });
     return patchItem(ctx, it.id, {
       received_qty: total,
       status: full2 ? "received" : "ordered",
-      received_at: kstIso(ctx.now),
+      received_at: opts.at || kstIso(ctx.now),
       receiver_id: ctx.user.id,
+      ...opts.photo ? { receipt_photo: opts.photo } : {},
       inventory_item_id: inv.id,
       issue_flag: full2 ? closed ? "qty_mismatch" : "" : it.issue_flag,
       receive_closed: closed
@@ -1802,13 +1805,17 @@ ${ctx.appUrl}` });
   function lines(ctx, p) {
     const ls = Array.isArray(p == null ? void 0 : p.lines) ? p.lines : [];
     if (!ls.length) fail("bad_input", "수령할 품목을 고르세요.");
+    const today = kstDate(ctx.now);
+    const on = /^\d{4}-\d{2}-\d{2}$/.test(String((p == null ? void 0 : p.received_on) || "")) ? String(p.received_on) : "";
+    if (on && (on > today || on < kstDate(new Date(ctx.now.getTime() - 30 * 864e5)))) fail("bad_input", "입고일은 오늘부터 30일 전 사이로 적어 주세요.");
+    const opts = { at: on && on !== today ? `${on}T09:00:00+09:00` : void 0, photo: String((p == null ? void 0 : p.slip_photo) || "").slice(0, 300) || void 0 };
     const done = ls.map((l) => {
       var _a;
       const it = loadItem(ctx, l.id);
       check(ctx, it);
       const remain = it.quantity - (it.received_qty || 0);
       const q = l.qty === void 0 || l.qty === "" ? remain : (_a = num(l.qty)) != null ? _a : 0;
-      return receiveQty(ctx, it, q, l.mode === "close" ? "close" : "wait");
+      return receiveQty(ctx, it, q, l.mode === "close" ? "close" : "wait", opts);
     });
     const sent = notifyItems(ctx, "received", done.filter((i) => i.status === "received"), !!p.email);
     return { items: done, ...sent };
@@ -1853,6 +1860,19 @@ ${ctx.appUrl}` });
     const place = p.placeId ? ctx.db.get("storage_places", p.placeId) : void 0;
     if (p.placeId && (!place || place.site_id !== inv.site_id)) fail("bad_input", "이 사이트의 보관 장소가 아닙니다.");
     return { inventory: ctx.db.update("inventory_items", inv.id, { storage_place_id: (place == null ? void 0 : place.id) || "", location2: String((_a = p.location2) != null ? _a : inv.location2) }) };
+  }
+  function ocr(ctx, p) {
+    const can = isAdminish(ctx.scope) || !!ctx.scope.workSiteId || ctx.scope.managerSiteIds.length > 0 || ctx.scope.headSiteIds.length > 0 || ctx.scope.leadTeamIds.length > 0;
+    if (!can) fail("forbidden", "수령 처리할 수 있는 사람만 사진을 올릴 수 있습니다. 근무 사이트를 등록해 달라고 하세요.");
+    const b64 = String((p == null ? void 0 : p.image) || "");
+    if (!b64) fail("bad_input", "사진을 고르세요.");
+    if (b64.length > 12e6) fail("bad_input", "사진이 너무 큽니다. 다시 찍어 주세요.");
+    const mime = /^image\/(jpeg|png|webp|heic|heif)$/.test(String(p == null ? void 0 : p.mime)) ? String(p.mime) : "image/jpeg";
+    if (!ctx.ocr) fail("unsupported", "여기서는 사진 글자 인식을 쓸 수 없습니다(테스트 페이지). 아래 칸에 명세서 글자를 붙여넣어 보세요.");
+    const name = `거래명세서_${kstDate(ctx.now)}_${ctx.user.name}.jpg`.replace(/[\\/:*?"<>|]/g, "_");
+    const r = ctx.ocr(b64, mime, name);
+    audit(ctx, "receive", r.fileId, "slip_ocr", "", `${r.text.length}자`);
+    return r;
   }
 
   // server/src/domain/frequent.ts
@@ -3338,6 +3358,7 @@ ${ctx.appUrl}` });
     receivingList: R(list2),
     "receive.full": W(full),
     "receive.lines": W(lines),
+    "receive.ocr": W(ocr),
     "receive.setExpected": W(setExpected),
     "receive.partial": W(partial),
     "receive.undo": W(undo),
@@ -3429,7 +3450,7 @@ ${ctx.appUrl}` });
     };
   }
   function makeCtx(env2, user) {
-    return { db: env2.db, mailer: env2.mailer, now: env2.now(), user, scope: computeScope(env2.db, user, env2.now()), appUrl: env2.appUrl };
+    return { db: env2.db, mailer: env2.mailer, ocr: env2.ocr, now: env2.now(), user, scope: computeScope(env2.db, user, env2.now()), appUrl: env2.appUrl };
   }
   function findActiveUser(env2, by) {
     return env2.db.all("users").find((u) => u.active && (by.id ? u.id === by.id : u.email.toLowerCase() === by.email));
@@ -3921,10 +3942,32 @@ ${ctx.appUrl}` });
     if (Number(info.exp) * 1e3 < Date.now()) return null;
     return String(info.email || "").toLowerCase() || null;
   }
+  var SLIP_FOLDER = "물품관리 거래명세서";
+  function ocrImage(b64, mime, name) {
+    const D = globalThis.Drive;
+    if (!D) throw new Error("Apps Script에서 Drive 서비스가 켜져 있지 않습니다. 새 appsscript.json을 붙여넣고 권한을 허용해 주세요.");
+    const blob = Utilities.newBlob(Utilities.base64Decode(b64), mime, name);
+    const it = DriveApp.getFoldersByName(SLIP_FOLDER);
+    const folder = it.hasNext() ? it.next() : DriveApp.createFolder(SLIP_FOLDER);
+    const photo = folder.createFile(blob);
+    let docId = "";
+    try {
+      if (D.Files.create) docId = D.Files.create({ name: `OCR_${name}`, mimeType: "application/vnd.google-apps.document", parents: [folder.getId()] }, blob, { ocrLanguage: "ko" }).id;
+      else docId = D.Files.insert({ title: `OCR_${name}`, parents: [{ id: folder.getId() }] }, blob, { ocr: true, ocrLanguage: "ko" }).id;
+      const res = UrlFetchApp.fetch(`https://www.googleapis.com/drive/v3/files/${docId}/export?mimeType=text/plain`, { headers: { Authorization: `Bearer ${ScriptApp.getOAuthToken()}` }, muteHttpExceptions: true });
+      if (res.getResponseCode() !== 200) throw new Error(`글자 인식 결과를 읽지 못했습니다 (${res.getResponseCode()}).`);
+      return { text: res.getContentText("UTF-8").replace(/^\uFEFF/, ""), fileId: photo.getId(), url: photo.getUrl() };
+    } finally {
+      if (docId) try {
+        DriveApp.getFileById(docId).setTrashed(true);
+      } catch {
+      }
+    }
+  }
   function env() {
     const db = new SheetsDb();
     db.prefetch();
-    return { db, mailer, sessions, verifyIdToken, now: () => /* @__PURE__ */ new Date(), appUrl: props().getProperty("APP_URL") || "" };
+    return { db, mailer, sessions, verifyIdToken, now: () => /* @__PURE__ */ new Date(), appUrl: props().getProperty("APP_URL") || "", ocr: ocrImage };
   }
   function json(o) {
     return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
@@ -3984,6 +4027,12 @@ ${ctx.appUrl}` });
     } catch {
     }
   }
+  function authorize() {
+    const it = DriveApp.getFoldersByName(SLIP_FOLDER);
+    const folder = it.hasNext() ? it.next() : DriveApp.createFolder(SLIP_FOLDER);
+    Logger.log(`권한 확인 완료 · 거래명세서 사진 폴더: ${folder.getUrl()}`);
+    return folder.getUrl();
+  }
   return __toCommonJS(entry_exports);
 })();
 
@@ -3994,3 +4043,4 @@ function installTriggers(e) { return LabApp.installTriggers(e); }
 function dailyJobs(e) { return LabApp.dailyJobs(e); }
 function clearCache(e) { return LabApp.clearCache(e); }
 function onEdit(e) { return LabApp.onEdit(e); }
+function authorize(e) { return LabApp.authorize(e); }

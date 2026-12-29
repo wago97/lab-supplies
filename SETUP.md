@@ -103,3 +103,11 @@ npm run build        # 웹 빌드 (VITE_API_URL, VITE_GOOGLE_CLIENT_ID 필요)
 
 구조: `server/src`(규칙 · API, 시트와 무관) → `server/gas`(시트 저장소 · Apps Script 진입점) → `apps-script/Code.js`(빌드 결과). `web/src`는 React 화면이고, mock 모드에서는 같은 `server/src` 코드를 브라우저 메모리에서 실행합니다.
 1단계 범위가 아닌 것: 보관 관리(Cell · E.coli stock), 엑셀 이관 스크립트.
+
+## 거래명세서 사진으로 수령 (구글 드라이브 글자 인식) 켜기
+1. Apps Script 편집기 왼쪽 ⚙ **프로젝트 설정** → **'편집기에서 "appsscript.json" 매니페스트 파일 표시'**를 켭니다.
+2. 편집기에 보이는 **appsscript.json** 내용을 저장소의 `apps-script/appsscript.json`으로 통째로 바꾸고 저장합니다. (Drive 서비스와 드라이브 권한이 추가됩니다)
+3. **Code.gs**도 새 `apps-script/Code.js`로 바꾸고 저장합니다.
+4. 편집기 위쪽 함수 목록에서 **authorize**를 고르고 **실행** → 권한 허용(드라이브 접근 포함). 실행 로그에 '거래명세서 사진 폴더' 주소가 나오면 됩니다.
+5. **배포 → 배포 관리 → 연필(수정) → 새 버전 → 배포**.
+- 올린 사진은 배포한 계정의 구글 드라이브 **'물품관리 거래명세서'** 폴더에 남습니다(그 계정만 볼 수 있음).

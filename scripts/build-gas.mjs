@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
-const FUNCS = ['doPost', 'doGet', 'setup', 'installTriggers', 'dailyJobs', 'clearCache', 'onEdit'];
+const FUNCS = ['doPost', 'doGet', 'setup', 'installTriggers', 'dailyJobs', 'clearCache', 'onEdit', 'authorize'];
 
 const result = await build({
   entryPoints: ['server/gas/entry.ts'],

@@ -10,6 +10,7 @@ import { Icon } from '../components/Icons';
 import { dateKo, ISSUE, mmdd, TEMP, todayKst } from '../lib/format';
 import type { InventoryItem, OrderItem } from '../../../server/src/types';
 import { hasApproval, isAdminish } from '../../../server/src/domain/scope';
+import { matchSlip } from '../../../server/src/domain/slipMatch';
 
 const dayDiff = (a: string, b: string) => Math.round((new Date(`${a}T00:00:00Z`).getTime() - new Date(`${b}T00:00:00Z`).getTime()) / 86400_000);
 
@@ -94,6 +95,7 @@ function ReceivingDesk() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [qty, setQty] = useState<Record<string, string>>({});
   const [menu, setMenu] = useState<string | null>(null);
+  const [slipOpen, setSlipOpen] = useState(false);
   const today = todayKst();
   const remain = (it: OrderItem) => it.quantity - (it.received_qty || 0);
   const delay = (it: OrderItem) => (it.status === 'ordered' && it.expected_on && it.expected_on < today ? dayDiff(today, it.expected_on) : 0);
@@ -179,8 +181,12 @@ function ReceivingDesk() {
           <h1>입고</h1>
           <p>물품이 도착하면 <b>보관 온도</b>를 확인하고 <b>물품 수령</b>을 누른 뒤 확인하면 끝입니다. 수령일과 수령자가 기록되고, 해당 사이트 재고에 자동으로 추가됩니다.</p>
         </div>
-        <span className="chip" style={{ background: '#fff', border: '1px solid #E2DDD0', color: '#4A5063', height: 32 }}>그 동(근무 사이트) 사람이면 누구나 · 담당 공용물품 관리자 · 동장 · 팀장 · 행정</span>
+        <div className="col" style={{ gap: 8, alignItems: 'flex-end' }}>
+          <button className="btn primary" disabled={!waitingAll.some((i) => (i as any).can_receive !== false)} onClick={() => setSlipOpen(true)} title="업체 거래명세서(납품서)를 찍어 올리면 주문 품목과 맞춰 한 번에 수령합니다">📷 거래명세서 사진으로 수령</button>
+          <span className="chip" style={{ background: '#fff', border: '1px solid #E2DDD0', color: '#4A5063', height: 32 }}>그 동(근무 사이트) 사람이면 누구나 · 담당 공용물품 관리자 · 동장 · 팀장 · 행정</span>
+        </div>
       </div>
+      {slipOpen && <SlipReceive items={waitingAll.filter((i) => (i as any).can_receive !== false)} onClose={() => setSlipOpen(false)} />}
       <div className="grid4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))' }}>
         {[['1', '수령 기록 · 예상 입고일', '수령일은 오늘, 수령자는 누른 사람으로 자동 입력. 예상 입고일은 주문일에 견적서의 납기를 더한 날이고, 지나면 ‘지연’으로 표시'],
           ['2', '재고 자동 추가', '배송 사이트 재고에 실제로 받은 수량만큼. 수령 수량은 줄마다 고칠 수 있음(기본값은 주문 수량). 같은 Cat#는 수량 합산'],
@@ -304,4 +310,131 @@ function ReceivingDesk() {
 function ShortChoiceHolder({ short, onChange }: { short: number; onChange: (m: string) => void }) {
   const [v, setV] = useState('wait');
   return <ShortChoice short={short} value={v} onChange={(m) => { setV(m); onChange(m); }} />;
+}
+
+/** 사진을 줄여 JPEG base64로 (긴 변 2000px) — 글자 인식에 충분하고 올리기 가볍게 */
+async function shrinkImage(file: File): Promise<{ b64: string; mime: string }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('사진을 열지 못했습니다. JPG · PNG로 다시 찍어 주세요.')); i.src = url; });
+    const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    return { b64: c.toDataURL('image/jpeg', 0.85).split(',')[1], mime: 'image/jpeg' };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/** 거래명세서 사진 → 글자 인식 → 주문 품목과 맞추기 → 사람이 확인 → 수령 */
+function SlipReceive({ items, onClose }: { items: OrderItem[]; onClose: () => void }) {
+  const { siteName, teamName, name } = useSession();
+  const act = useAct();
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [text, setText] = useState('');
+  const [photo, setPhoto] = useState('');
+  const [preview, setPreview] = useState('');
+  const [manual, setManual] = useState(false);
+  const [rows, setRows] = useState<{ on: boolean; itemId: string; qty: string; line: string; why: string }[] | null>(null);
+  const [meta, setMeta] = useState<{ vendor: string; date: string; unmatched: string[] }>({ vendor: '', date: '', unmatched: [] });
+  const [date, setDate] = useState(todayKst());
+  const remain = (it: OrderItem) => it.quantity - (it.received_qty || 0);
+  const byId = (id: string) => items.find((i) => i.id === id);
+
+  const analyze = (t: string) => {
+    const r = matchSlip(t, items.map((i) => ({ id: i.id, product_name: i.product_name, cat_no: i.cat_no, size: i.size, vendor_name: i.vendor_name, quantity: i.quantity, received_qty: i.received_qty || 0 })));
+    setRows(r.matches.map((m) => ({ on: true, itemId: m.itemId, qty: String(m.qty), line: m.line, why: m.why })));
+    setMeta({ vendor: r.vendor, date: r.date, unmatched: r.unmatched });
+    const t0 = todayKst(), min = new Date(Date.now() - 30 * 86400_000 + 9 * 3600_000).toISOString().slice(0, 10);
+    setDate(r.date && r.date <= t0 && r.date >= min ? r.date : t0);
+  };
+  const pick = async (f: File) => {
+    setErr(''); setRows(null); setBusy('사진을 줄이는 중…');
+    try {
+      setPreview(URL.createObjectURL(f));
+      const { b64, mime } = await shrinkImage(f);
+      setBusy('글자를 읽는 중… (10초쯤 걸립니다)');
+      const r = await api<{ text: string; fileId: string; url: string }>('receive.ocr', { image: b64, mime });
+      setText(r.text); setPhoto(r.url); analyze(r.text);
+    } catch (e: any) {
+      setErr(e.message || String(e)); setManual(true);
+    } finally { setBusy(''); }
+  };
+  const chosen = (rows || []).filter((r) => r.on && byId(r.itemId) && Number(r.qty) > 0);
+  const save = async () => {
+    setBusy('수령 처리하는 중…'); setErr('');
+    try {
+      await act('receive.lines', { lines: chosen.map((r) => ({ id: r.itemId, qty: Number(r.qty), mode: Number(r.qty) < remain(byId(r.itemId)!) ? 'wait' : undefined })), received_on: date, slip_photo: photo, email: false }, `거래명세서로 ${chosen.length}건 수령했습니다`);
+      onClose();
+    } catch (e: any) { setErr(e.message || String(e)); setBusy(''); }
+  };
+  const usedIds = new Set((rows || []).map((r) => r.itemId));
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="dialog wide" role="dialog" aria-modal="true" aria-labelledby="slip-t" style={{ maxWidth: 1000 }}>
+        <h2 id="slip-t">📷 거래명세서 사진으로 수령</h2>
+        <p className="small muted" style={{ margin: 0 }}>업체 거래명세서(납품서)를 반듯하게 찍어 올리면 품목명 · Cat# · 수량을 읽어 주문 품목과 맞춥니다. <b>맞춘 결과를 확인하고 ‘수령’을 눌러야</b> 처리됩니다. 사진은 기록으로 남습니다.</p>
+        <div className="row" style={{ gap: 12, alignItems: 'flex-start' }}>
+          <label className="btn outline" style={{ cursor: busy ? 'default' : 'pointer' }}>
+            {preview ? '다른 사진 고르기' : '사진 찍기 · 고르기'}
+            <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} disabled={!!busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void pick(f); }} />
+          </label>
+          <button className="link-btn small" onClick={() => setManual(!manual)}>{manual ? '붙여넣기 칸 닫기' : '글자를 직접 붙여넣기'}</button>
+          {busy && <span className="small" style={{ color: '#001871' }}>{busy}</span>}
+          {preview && <img src={preview} alt="올린 거래명세서" style={{ marginLeft: 'auto', width: 120, height: 90, objectFit: 'cover', borderRadius: 8, border: '1px solid #E2DDD0' }} />}
+        </div>
+        {err && <div className="err" role="alert">{err}</div>}
+        {manual && (
+          <div className="col" style={{ gap: 6 }}>
+            <textarea className="input" rows={5} placeholder="명세서의 글자를 붙여넣으세요 (품목명 · Cat# · 수량이 한 줄에 오면 좋습니다)" value={text} onChange={(e) => setText(e.target.value)} />
+            <div><button className="btn outline sm" disabled={!text.trim()} onClick={() => analyze(text)}>이 글자로 맞추기</button></div>
+          </div>
+        )}
+        {rows && (
+          <>
+            <div className="row small" style={{ gap: 16 }}>
+              {meta.vendor && <span>업체 <b>{meta.vendor}</b></span>}
+              <label className="row" style={{ gap: 6 }}>입고일 <input className="input sm" type="date" value={date} max={todayKst()} onChange={(e) => setDate(e.target.value)} style={{ width: 160 }} />{meta.date && <span className="muted">(명세서 {meta.date})</span>}</label>
+              <span className="muted">맞춘 품목 {rows.length}건 · 주문 완료 품목 {items.length}건 중</span>
+            </div>
+            <div className="tbl-wrap" style={{ maxHeight: 360, overflow: 'auto' }}>
+              <table className="tbl">
+                <thead><tr><th style={{ width: 36 }}></th><th>명세서에서 읽은 줄</th><th>맞춘 주문 품목</th><th className="right">받은 수량</th></tr></thead>
+                <tbody>
+                  {rows.map((r, i) => {
+                    const it = byId(r.itemId);
+                    return (
+                      <tr key={i} style={{ opacity: r.on ? 1 : 0.5 }}>
+                        <td><input type="checkbox" checked={r.on} aria-label="이 줄 수령" onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, on: e.target.checked } : x)))} style={{ width: 18, height: 18 }} /></td>
+                        <td className="small" style={{ maxWidth: 300 }}><span className="mono">{r.line}</span><div className="sub">{r.why}</div></td>
+                        <td>
+                          <select className="select sm" value={r.itemId} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, itemId: e.target.value } : x)))} aria-label="주문 품목">
+                            {items.filter((o) => o.id === r.itemId || !usedIds.has(o.id)).map((o) => <option key={o.id} value={o.id}>{o.product_name} · {o.cat_no} · {o.kind === 'common' ? siteName(o.site_id) : teamName(o.team_id)} · {name(o.requester_id)}</option>)}
+                          </select>
+                          {it && <div className="sub">{it.vendor_name} · 주문 {it.quantity}{it.received_qty ? ` · 이미 받은 ${it.received_qty}` : ''} · 보관 {TEMP[it.storage_temp]?.long || '모름'}</div>}
+                        </td>
+                        <td className="right"><input className="input sm num" type="number" min={0} style={{ width: 76 }} aria-label="받은 수량" value={r.qty} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
+                          {it && Number(r.qty) > 0 && Number(r.qty) !== remain(it) && <div className="sub" style={{ color: '#7A4D00' }}>{Number(r.qty) < remain(it) ? `${remain(it) - Number(r.qty)}개 덜 받음 · 나머지 계속 대기` : `${Number(r.qty) - remain(it)}개 더 받음`}</div>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {rows.length === 0 && <div className="empty"><b>맞춘 주문 품목이 없습니다</b>사진을 더 반듯하게 다시 찍거나, ‘글자를 직접 붙여넣기’로 고쳐 보세요. 아래 ‘품목 추가’로 직접 고를 수도 있습니다.</div>}
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <select className="select sm" style={{ width: 'auto' }} value="" aria-label="품목 추가" onChange={(e) => { const it = byId(e.target.value); if (it) setRows([...rows, { on: true, itemId: it.id, qty: String(remain(it)), line: '(직접 추가)', why: '' }]); }}>
+                <option value="">+ 명세서에 있는데 못 맞춘 품목 직접 추가</option>
+                {items.filter((o) => !usedIds.has(o.id)).map((o) => <option key={o.id} value={o.id}>{o.product_name} · {o.cat_no} · {o.vendor_name}</option>)}
+              </select>
+            </div>
+            {meta.unmatched.length > 0 && <div className="note small"><b>주문 기록을 찾지 못한 줄</b> (주문하지 않은 물품이거나 글자를 잘못 읽은 것일 수 있습니다)<br />{meta.unmatched.map((l, i) => <div key={i} className="mono">· {l}</div>)}</div>}
+          </>
+        )}
+        <div className="acts">
+          <button className="btn ghost" disabled={!!busy && busy.startsWith('수령')} onClick={onClose}>닫기</button>
+          <button className="btn primary" disabled={!chosen.length || !!busy} onClick={save}>{chosen.length ? `${chosen.length}건 수령` : '수령할 품목 없음'}</button>
+        </div>
+      </div>
+    </div>
+  );
 }

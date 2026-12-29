@@ -38,11 +38,33 @@ function verifyIdToken(idToken: string): string | null {
   return String(info.email || '').toLowerCase() || null;
 }
 
+/** 거래명세서 사진 글자 인식: 사진은 '물품관리 거래명세서' 폴더에 남기고, 사본을 구글 문서로 바꿔(OCR) 글자를 읽은 뒤 사본은 지운다.
+ *  appsscript.json에 Drive 고급 서비스와 drive 권한이 있어야 한다 (SETUP.md 참고) */
+const SLIP_FOLDER = '물품관리 거래명세서';
+function ocrImage(b64: string, mime: string, name: string) {
+  const D = (globalThis as any).Drive;
+  if (!D) throw new Error('Apps Script에서 Drive 서비스가 켜져 있지 않습니다. 새 appsscript.json을 붙여넣고 권한을 허용해 주세요.');
+  const blob = Utilities.newBlob(Utilities.base64Decode(b64), mime, name);
+  const it = DriveApp.getFoldersByName(SLIP_FOLDER);
+  const folder = it.hasNext() ? it.next() : DriveApp.createFolder(SLIP_FOLDER);
+  const photo = folder.createFile(blob);
+  let docId = '';
+  try {
+    if (D.Files.create) docId = D.Files.create({ name: `OCR_${name}`, mimeType: 'application/vnd.google-apps.document', parents: [folder.getId()] }, blob, { ocrLanguage: 'ko' }).id; // Drive v3
+    else docId = D.Files.insert({ title: `OCR_${name}`, parents: [{ id: folder.getId() }] }, blob, { ocr: true, ocrLanguage: 'ko' }).id; // Drive v2
+    const res = UrlFetchApp.fetch(`https://www.googleapis.com/drive/v3/files/${docId}/export?mimeType=text/plain`, { headers: { Authorization: `Bearer ${ScriptApp.getOAuthToken()}` }, muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) throw new Error(`글자 인식 결과를 읽지 못했습니다 (${res.getResponseCode()}).`);
+    return { text: res.getContentText('UTF-8').replace(/^\uFEFF/, ''), fileId: photo.getId(), url: photo.getUrl() };
+  } finally {
+    if (docId) try { DriveApp.getFileById(docId).setTrashed(true); } catch { /* 사본 지우기 실패는 무시 */ }
+  }
+}
+
 function env(): Env {
   const db = new SheetsDb();
   // 로그인 확인 · 권한 계산에 쓰는 탭을 한 번에 미리 읽어 둔다
   db.prefetch();
-  return { db, mailer, sessions, verifyIdToken, now: () => new Date(), appUrl: props().getProperty('APP_URL') || '' };
+  return { db, mailer, sessions, verifyIdToken, now: () => new Date(), appUrl: props().getProperty('APP_URL') || '', ocr: ocrImage };
 }
 
 function json(o: unknown) {
@@ -104,4 +126,12 @@ export function onEdit(e: GoogleAppsScript.Events.SheetsOnEdit) {
   } catch {
     /* 무시 */
   }
+}
+
+/** 편집기에서 한 번 실행: 새 권한(드라이브 · 사진 글자 인식)을 허용받고, 거래명세서 폴더를 만든다 */
+export function authorize() {
+  const it = DriveApp.getFoldersByName(SLIP_FOLDER);
+  const folder = it.hasNext() ? it.next() : DriveApp.createFolder(SLIP_FOLDER);
+  Logger.log(`권한 확인 완료 · 거래명세서 사진 폴더: ${folder.getUrl()}`);
+  return folder.getUrl();
 }
