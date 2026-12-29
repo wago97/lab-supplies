@@ -16,9 +16,9 @@ import { teamLeads } from '../../../server/src/types';
 
 type Form = {
   product_name: string; cat_no: string; brand: string; size: string; quantity: string; product_group: string; exp_type: string;
-  project_tag: string; storage_temp: Temp; note: string; requester_quote_price: string;
+  project_tag: string; storage_temp: Temp; note: string; requester_quote_price: string; exp_name: string; exp_purpose: string;
 };
-const EMPTY: Form = { product_name: '', cat_no: '', brand: '', size: '', quantity: '1', product_group: '', exp_type: '', project_tag: '', storage_temp: '', note: '', requester_quote_price: '' };
+const EMPTY: Form = { product_name: '', cat_no: '', brand: '', size: '', quantity: '1', product_group: '', exp_type: '', project_tag: '', storage_temp: '', note: '', requester_quote_price: '', exp_name: '', exp_purpose: '' };
 /** 친 글자로 찾기: 품목명이 그 글자로 시작 → 단어가 시작 → 품목명에 들어 있음 → Cat# · Brand, 같은 단계는 최근 주문 먼저 */
 function searchPast(list: Past[], term: string): Past[] {
   const q = term.toLowerCase();
@@ -126,7 +126,7 @@ export function OrderRequest() {
     setKind(it.kind); setSiteId(it.site_id); setTeamId(it.team_id);
     setF({
       product_name: it.product_name, cat_no: it.cat_no, brand: it.brand, size: it.size, quantity: String(it.quantity), product_group: it.product_group,
-      exp_type: it.exp_type, project_tag: it.project_tag, storage_temp: it.storage_temp, note: it.note,
+      exp_type: it.exp_type, project_tag: it.project_tag, storage_temp: it.storage_temp, note: it.note, exp_name: it.exp_name || '', exp_purpose: it.exp_purpose || '',
       requester_quote_price: it.requester_quote_price === null ? '' : String(it.requester_quote_price),
     });
     setAck(it.inventory_ack);
@@ -155,14 +155,14 @@ export function OrderRequest() {
     kind, site_id: siteId, team_id: kind === 'personal' ? teamId : me.user.team_id || teamId, ...f, inventory_ack: ack,
     requester_quote_price: f.requester_quote_price,
   });
-  // 과제 태그 · 비고 · 내가 알아본 견적 단가 말고는 모두 필수
-  const missing = ([['product_name', '품목명'], ['cat_no', 'Cat#'], ['brand', 'Brand'], ['size', '용량'], ['product_group', 'Product group'], ['exp_type', '실험 분류'], ['storage_temp', '보관 온도']] as const)
+  // 과제 태그 · 실험명 · 실험 목적 · 비고 · 내가 알아본 견적 단가 말고는 모두 필수 (Product group은 화면에서 뺐고, 예전 주문 · 재고에서 고르면 자동으로 따라감)
+  const missing = ([['product_name', '품목명'], ['cat_no', 'Cat#'], ['brand', 'Brand'], ['size', '용량'], ['exp_type', '실험 분류'], ['storage_temp', '보관 온도']] as const)
     .filter(([k]) => !String(f[k] || '').trim()).map(([, l]) => l as string).concat(Number(f.quantity) > 0 ? [] : ['수량']);
   const valid = !missing.length && siteId && (kind === 'common' || teamId);
 
   const add = async () => {
     setErr('');
-    if (!valid) { setErr(missing.length ? `${missing.join(' · ')}을(를) 입력하세요. (과제 태그 · 비고 · 내가 알아본 견적 단가는 비워 둘 수 있습니다)` : '구분 · 사이트 · 팀을 고르세요.'); return; }
+    if (!valid) { setErr(missing.length ? `${missing.join(' · ')}을(를) 입력하세요. (과제 태그 · 실험명 · 실험 목적 · 비고 · 내가 알아본 견적 단가는 비워 둘 수 있습니다)` : '구분 · 사이트 · 팀을 고르세요.'); return; }
     if (needAck) { setErr('재고 중복을 확인하고 ‘확인했고 그래도 요청’을 체크하세요.'); return; }
     if (fixId) {
       const it = fixable.find((i) => i.id === fixId)!;
@@ -346,7 +346,7 @@ export function OrderRequest() {
                   onChange={(e) => { set('product_name', e.target.value); setPastPick(null); setAcOpen(true); }} onFocus={() => setAcOpen(true)} onBlur={() => setTimeout(() => setAcOpen(false), 150)} />
                 {acOpen && past.length > 0 && (
                   <div className="ac-list" role="listbox">
-                    <div className="small muted" style={{ padding: '4px 10px' }}>이전 주문에서 찾음 · 같은 품목은 가장 최근 주문 기준 · 고르면 품목명 · Cat# · Brand · 용량 · Product group · 실험 분류 · 보관 온도가 채워집니다</div>
+                    <div className="small muted" style={{ padding: '4px 10px' }}>이전 주문에서 찾음 · 같은 품목은 가장 최근 주문 기준 · 고르면 품목명 · Cat# · Brand · 용량 · 실험 분류 · 보관 온도가 채워집니다</div>
                     {past.map((g, i) => (
                       <button key={i} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => pickPast(g)}>
                         <b>{g.product_name}</b><span className="mono small">{g.cat_no}</span><span className="small muted">{[g.brand, g.size].filter(Boolean).join(' · ')}</span>
@@ -360,7 +360,6 @@ export function OrderRequest() {
               <Field label="Brand" req><input className="input" value={f.brand} onChange={(e) => set('brand', e.target.value)} /></Field>
               <Field label="용량" req><input className="input" placeholder="예: 500 mL" value={f.size} onChange={(e) => set('size', e.target.value)} /></Field>
               <Field label="수량" req><input className="input num" type="number" min={1} value={f.quantity} onChange={(e) => set('quantity', e.target.value)} /></Field>
-              <Field label="Product group" req><Sel value={f.product_group} onChange={(v) => set('product_group', v)} options={opts('product_group').map((o) => o.label)} /></Field>
               <Field label="실험 분류" req><Sel value={f.exp_type} onChange={(v) => set('exp_type', v)} options={opts('exp_type').map((o) => o.label)} /></Field>
               <Field label="과제 태그 · 선택"><Sel value={f.project_tag} onChange={(v) => set('project_tag', v)} options={opts('project_tag').map((o) => o.label)} empty="없음" /></Field>
               <Field label="보관 온도" req>
@@ -369,7 +368,9 @@ export function OrderRequest() {
                   {TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}
                 </select>
               </Field>
-              <div style={{ gridColumn: '1 / -1' }}><Field label="비고 · 선택"><input className="input" placeholder="링크, 대체품, 급한 이유 등" value={f.note} onChange={(e) => set('note', e.target.value)} /></Field></div>
+              <div style={{ gridColumn: '1 / -1' }}><Field label="실험명"><input className="input" placeholder="예: PD-L1 발현 세포주 확립" value={f.exp_name} onChange={(e) => set('exp_name', e.target.value)} /></Field></div>
+              <div style={{ gridColumn: '1 / -1' }}><Field label="실험 목적"><input className="input" placeholder="예: 신규 항체 후보 결합력 확인용 세포 배양" value={f.exp_purpose} onChange={(e) => set('exp_purpose', e.target.value)} /></Field></div>
+              <div style={{ gridColumn: '1 / -1' }}><Field label="비고"><input className="input" placeholder="링크, 대체품, 급한 이유 등" value={f.note} onChange={(e) => set('note', e.target.value)} /></Field></div>
             </div>
             <div className="form-grid">
               <div className="note col" style={{ gap: 2 }}>

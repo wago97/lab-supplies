@@ -340,6 +340,8 @@ export function Approvals() {
                           <Kind kind={it.kind} suffix={it.kind === 'common' ? siteName(it.site_id) : teamName(it.team_id)} />
                           <div className="name"><button className="link-btn" style={{ color: '#141A2E', textDecoration: 'none', fontWeight: 600, textAlign: 'left' }} onClick={() => openDrawer(it.id)}>{it.product_name}</button></div>
                           <div className="sub"><span className="mono">{it.cat_no || 'Cat# 없음'}</span> · {[it.brand, it.size, it.product_group].filter(Boolean).join(' · ')}</div>
+                          {it.exp_name && <div className="sub">실험명: {it.exp_name}</div>}
+                          {it.exp_purpose && <div className="sub">실험 목적: {it.exp_purpose}</div>}
                           {it.note && <div className="sub">비고: {it.note}</div>}
                         </td>
                         <td>

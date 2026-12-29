@@ -78,6 +78,8 @@ export function cleanItemInput(ctx: Ctx, p: any, partial = false): Partial<Order
   }
   for (const k of ['product_group', 'size', 'brand', 'exp_type', 'project_tag'] as const) if (has(k)) out[k] = str(p[k]);
   if (has('note')) out.note = str(p.note, 1000);
+  if (has('exp_name')) out.exp_name = str(p.exp_name, 300);
+  if (has('exp_purpose')) out.exp_purpose = str(p.exp_purpose, 500);
   if (has('cat_no')) { out.cat_no = str(p.cat_no); out.cat_no_norm = catNorm(out.cat_no); }
   if (has('storage_temp')) out.storage_temp = (TEMPS.includes(p.storage_temp) ? p.storage_temp : '') as Temp;
   if (has('requester_quote_price')) out.requester_quote_price = num(p.requester_quote_price);

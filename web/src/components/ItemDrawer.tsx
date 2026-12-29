@@ -57,6 +57,7 @@ function Drawer({ id, onClose }: { id: string; onClose: () => void }) {
                 <div className="muted small"><span className="mono">{it.cat_no || 'Cat# 없음'}</span> · {it.brand || 'Brand 없음'} · {it.size || '용량 없음'} · 수량 {it.quantity}{it.requested_quantity !== it.quantity ? ` (신청 ${it.requested_quantity})` : ''}</div>
                 <div className="small">신청 {name(it.requester_id)} · 배송 {it.ship_label}</div>
                 {it.vendor_name && <div className="small">업체 {it.vendor_name} · 단가 {won(it.unit_price)} · 금액 {won(it.amount)}</div>}
+                {(it.exp_name || it.exp_purpose) && <div className="note">{it.exp_name && <>실험명: {it.exp_name}</>}{it.exp_name && it.exp_purpose && <br />}{it.exp_purpose && <>실험 목적: {it.exp_purpose}</>}</div>}
                 {it.note && <div className="note">비고: {it.note}</div>}
               </div>
               <section className="col">

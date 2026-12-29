@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-28 15:31 (한국 시간) · 서버 버전 25ddfd0a
+// 물품 관리 API · 2026-12-29 12:50 (한국 시간) · 서버 버전 3b20905c
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -33,7 +33,7 @@ var LabApp = (() => {
   });
 
   // server/src/version.ts
-  var SERVER_VERSION = "25ddfd0a";
+  var SERVER_VERSION = "3b20905c";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -276,6 +276,8 @@ var LabApp = (() => {
     }
     for (const k of ["product_group", "size", "brand", "exp_type", "project_tag"]) if (has(k)) out[k] = str(p[k]);
     if (has("note")) out.note = str(p.note, 1e3);
+    if (has("exp_name")) out.exp_name = str(p.exp_name, 300);
+    if (has("exp_purpose")) out.exp_purpose = str(p.exp_purpose, 500);
     if (has("cat_no")) {
       out.cat_no = str(p.cat_no);
       out.cat_no_norm = catNorm(out.cat_no);
@@ -464,7 +466,9 @@ ${ctx.appUrl}` });
       qr_at: "s",
       qr_by: "s",
       qr_note: "s",
-      qr_from_qty: "n"
+      qr_from_qty: "n",
+      exp_name: "s",
+      exp_purpose: "s"
     },
     quotes: { id: "s", item_id: "s", column_no: "n", unit_price: "n", note: "s", lead_days: "n", source: "s", import_file: "s", updated_by: "s", updated_at: "s" },
     round_vendor_columns: { id: "s", round_id: "s", column_no: "n", vendor_name: "s" },
@@ -911,7 +915,6 @@ ${ctx.appUrl}` });
     ["cat_no", "Cat#"],
     ["brand", "Brand"],
     ["size", "용량"],
-    ["product_group", "Product group"],
     ["exp_type", "실험 분류"],
     ["storage_temp", "보관 온도"]
   ];
