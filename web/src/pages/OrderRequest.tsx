@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
 import { pastCatalogQuery } from '../lib/pastCatalog';
@@ -145,7 +145,10 @@ export function OrderRequest() {
   const [mineOpen, setMineOpen] = useState(false);
   const [mineTerm, setMineTerm] = useState('');
   const mineList = useMemo(() => (catalog.data || []).filter((g) => g.mine_at).sort((a, b) => (b.mine_at || '').localeCompare(a.mine_at || '')), [catalog.data]);
-  const reset = () => { setF(EMPTY); setEditId(null); setFixId(null); setAck(false); setPastPick(null); setErr(''); };
+  // 실험명 · 실험 목적은 다음 품목에도 그대로 둔다 (한 실험에 여러 품목을 주문하는 경우가 많음)
+  const reset = () => { setF((x) => ({ ...EMPTY, exp_name: x.exp_name, exp_purpose: x.exp_purpose })); setEditId(null); setFixId(null); setAck(false); setPastPick(null); setErr(''); };
+  const [expOpen, setExpOpen] = useState(false);
+  const expMissing = !f.exp_name.trim() || !f.exp_purpose.trim();
 
   const shipSite = siteId;
   const dupQty = f.cat_no ? stock[`${shipSite}|${catNorm(f.cat_no)}`] || 0 : 0;
@@ -155,14 +158,15 @@ export function OrderRequest() {
     kind, site_id: siteId, team_id: kind === 'personal' ? teamId : me.user.team_id || teamId, ...f, inventory_ack: ack,
     requester_quote_price: f.requester_quote_price,
   });
-  // 과제 태그 · 실험명 · 실험 목적 · 비고 · 내가 알아본 견적 단가 말고는 모두 필수 (Product group은 화면에서 뺐고, 예전 주문 · 재고에서 고르면 자동으로 따라감)
+  // 과제 태그 · 비고 · 내가 알아본 견적 단가 말고는 모두 필수 (실험명 · 실험 목적은 품목명 옆 팝업, Product group은 화면에서 뺐고 예전 주문 · 재고에서 고르면 자동으로 따라감)
   const missing = ([['product_name', '품목명'], ['cat_no', 'Cat#'], ['brand', 'Brand'], ['size', '용량'], ['exp_type', '실험 분류'], ['storage_temp', '보관 온도']] as const)
     .filter(([k]) => !String(f[k] || '').trim()).map(([, l]) => l as string).concat(Number(f.quantity) > 0 ? [] : ['수량']);
   const valid = !missing.length && siteId && (kind === 'common' || teamId);
 
   const add = async () => {
     setErr('');
-    if (!valid) { setErr(missing.length ? `${missing.join(' · ')}을(를) 입력하세요. (과제 태그 · 실험명 · 실험 목적 · 비고 · 내가 알아본 견적 단가는 비워 둘 수 있습니다)` : '구분 · 사이트 · 팀을 고르세요.'); return; }
+    if (!valid) { setErr(missing.length ? `${missing.join(' · ')}을(를) 입력하세요. (과제 태그 · 비고 · 내가 알아본 견적 단가는 비워 둘 수 있습니다)` : '구분 · 사이트 · 팀을 고르세요.'); return; }
+    if (expMissing) { setExpOpen(true); return; }
     if (needAck) { setErr('재고 중복을 확인하고 ‘확인했고 그래도 요청’을 체크하세요.'); return; }
     if (fixId) {
       const it = fixable.find((i) => i.id === fixId)!;
@@ -316,6 +320,11 @@ export function OrderRequest() {
             {kind === 'common' && siteId && <BudgetLine kind="site" id={siteId} extra={sum(cart.filter((c) => c.kind === 'common' && c.site_id === siteId).map(amountOf))} extraLabel="담아 둔 품목" />}
           </section>
 
+          <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+            <Link to="/inventory" className="btn outline" title="주문하기 전에 사이트 재고에 같은 품목이 있는지 먼저 확인하세요"><Icon name="box" />재고 먼저 확인</Link>
+            <button className="btn outline" disabled={!catalog.data} title="내가 예전에 주문한 품목에서 골라 채웁니다" onClick={() => { setMineTerm(''); setMineOpen(true); }}>이전 주문 다시 담기</button>
+            <button className="btn primary" title="입력 칸을 비우고 새 품목을 적습니다" onClick={() => { reset(); setTimeout(() => { const el = document.getElementById('pn'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); el?.focus(); }, 0); }}><Icon name="add" />새 주문 요청</button>
+          </div>
           <section className="card pad col" style={{ gap: 16 }}>
             <div className="row between">
               <div className="row"><span className="step">3</span><h2>품목 정보</h2></div>
@@ -341,7 +350,11 @@ export function OrderRequest() {
             )}
             <div className="form-grid">
               <div className="field ac" style={{ gridColumn: '1 / -1' }}>
-                <label className="lbl" htmlFor="pn" style={{ fontSize: 14, fontWeight: 600 }}>품목명 <em style={{ color: '#9E1F17', fontStyle: 'normal' }}>*</em></label>
+                <div className="row between" style={{ flexWrap: 'nowrap' }}>
+                  <label className="lbl" htmlFor="pn" style={{ fontSize: 14, fontWeight: 600 }}>품목명 <em style={{ color: '#9E1F17', fontStyle: 'normal' }}>*</em></label>
+                  <button type="button" className={`btn sm ${expMissing ? 'outline' : 'ghost'}`} style={expMissing ? { color: '#9E1F17', borderColor: '#F3C7C1' } : { color: '#1E5C35' }}
+                    title="실험명 · 실험 목적(필수) · 비고 적기" onClick={() => setExpOpen(true)}>📝 실험 정보{expMissing ? ' · 적어 주세요 *' : ' ✓'}</button>
+                </div>
                 <input id="pn" className="input" placeholder="적으면 이전 주문에서 찾아 줍니다" value={f.product_name} autoComplete="off"
                   onChange={(e) => { set('product_name', e.target.value); setPastPick(null); setAcOpen(true); }} onFocus={() => setAcOpen(true)} onBlur={() => setTimeout(() => setAcOpen(false), 150)} />
                 {acOpen && past.length > 0 && (
@@ -368,9 +381,12 @@ export function OrderRequest() {
                   {TEMP_OPTIONS.map((t) => <option key={t} value={t}>{TEMP[t].long}</option>)}
                 </select>
               </Field>
-              <div style={{ gridColumn: '1 / -1' }}><Field label="실험명"><input className="input" placeholder="예: PD-L1 발현 세포주 확립" value={f.exp_name} onChange={(e) => set('exp_name', e.target.value)} /></Field></div>
-              <div style={{ gridColumn: '1 / -1' }}><Field label="실험 목적"><input className="input" placeholder="예: 신규 항체 후보 결합력 확인용 세포 배양" value={f.exp_purpose} onChange={(e) => set('exp_purpose', e.target.value)} /></Field></div>
-              <div style={{ gridColumn: '1 / -1' }}><Field label="비고"><input className="input" placeholder="링크, 대체품, 급한 이유 등" value={f.note} onChange={(e) => set('note', e.target.value)} /></Field></div>
+              {(f.exp_name || f.exp_purpose || f.note) && (
+                <div className="small" style={{ gridColumn: '1 / -1', background: '#F7F9FD', borderRadius: 8, padding: '8px 12px', color: '#2A3A6E' }}>
+                  {f.exp_name && <span><b>실험명</b> {f.exp_name}</span>}{f.exp_purpose && <span> · <b>목적</b> {f.exp_purpose}</span>}{f.note && <span> · <b>비고</b> {f.note}</span>}
+                  {' '}<button type="button" className="link-btn small" onClick={() => setExpOpen(true)}>고치기</button>
+                </div>
+              )}
             </div>
             <div className="form-grid">
               <div className="note col" style={{ gap: 2 }}>
@@ -393,7 +409,7 @@ export function OrderRequest() {
             )}
             {err && <div className="err" role="alert">{err}</div>}
             <div className="row" style={{ justifyContent: 'flex-end' }}>
-              {missing.length > 0 && <span className="small" style={{ color: '#B42318', marginRight: 'auto' }}>아직 비어 있는 필수 칸: {missing.join(' · ')}</span>}
+              {(missing.length > 0 || expMissing) && <span className="small" style={{ color: '#B42318', marginRight: 'auto' }}>아직 비어 있는 필수 칸: {[...missing, ...(f.exp_name.trim() ? [] : ['실험명']), ...(f.exp_purpose.trim() ? [] : ['실험 목적'])].join(' · ')}{expMissing && <> · <button type="button" className="link-btn small" style={{ color: '#B42318' }} onClick={() => setExpOpen(true)}>📝 실험 정보 적기</button></>}</span>}
               <button className="btn ghost" onClick={reset}>입력 지우기</button>
               <button className="btn primary" onClick={add} disabled={!valid || needAck}>{fixId ? '고쳐서 다시 요청' : editId ? '고친 내용 저장' : <><Icon name="add" />담기</>}</button>
             </div>
@@ -438,6 +454,8 @@ export function OrderRequest() {
           </section>
         </div>
       </div>
+      {expOpen && <ExpDialog value={{ exp_name: f.exp_name, exp_purpose: f.exp_purpose, note: f.note }} onClose={() => setExpOpen(false)}
+        onSave={(v) => { setF((x) => ({ ...x, ...v })); setExpOpen(false); }} />}
       {mineOpen && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setMineOpen(false)}>
           <div className="dialog wide" role="dialog" aria-modal="true" aria-labelledby="mine-t" style={{ maxWidth: 820 }}>
@@ -484,4 +502,26 @@ function Sel({ value, onChange, options, empty = '선택' }: { value: string; on
 }
 function Row({ k, v }: { k: string; v: React.ReactNode }) {
   return <div className="row between" style={{ flexWrap: 'nowrap' }}><span className="small muted">{k}</span><span className="bold right">{v}</span></div>;
+}
+
+/** 실험 정보 팝업: 실험명 · 실험 목적(필수) · 비고 */
+function ExpDialog({ value, onSave, onClose }: { value: { exp_name: string; exp_purpose: string; note: string }; onSave: (v: { exp_name: string; exp_purpose: string; note: string }) => void; onClose: () => void }) {
+  const [v, setV] = useState(value);
+  const ok = !!v.exp_name.trim() && !!v.exp_purpose.trim();
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="exp-t" style={{ maxWidth: 560 }}>
+        <h2 id="exp-t">📝 실험 정보</h2>
+        <p className="small muted" style={{ margin: 0 }}>무슨 실험에 왜 필요한지 적어 주세요. 팀장 승인함과 행정 최종 주문장에 함께 보입니다. 다음 품목을 담을 때도 그대로 남아 있습니다.</p>
+        <label className="field"><span className="lbl">실험명 <em style={{ color: '#9E1F17', fontStyle: 'normal' }}>*</em></span>
+          <input className="input" autoFocus placeholder="예: PD-L1 발현 세포주 확립" value={v.exp_name} onChange={(e) => setV({ ...v, exp_name: e.target.value })} /></label>
+        <label className="field"><span className="lbl">실험 목적 <em style={{ color: '#9E1F17', fontStyle: 'normal' }}>*</em></span>
+          <textarea className="input" rows={3} placeholder="예: 신규 항체 후보 결합력 확인용 세포 배양" value={v.exp_purpose} onChange={(e) => setV({ ...v, exp_purpose: e.target.value })} /></label>
+        <label className="field"><span className="lbl">비고 · 선택</span>
+          <input className="input" placeholder="링크, 대체품, 급한 이유 등" value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} /></label>
+        {!ok && <div className="small" style={{ color: '#B42318' }}>실험명과 실험 목적은 꼭 적어야 합니다.</div>}
+        <div className="acts"><button className="btn ghost" onClick={onClose}>취소</button><button className="btn primary" disabled={!ok} onClick={() => onSave({ exp_name: v.exp_name.trim(), exp_purpose: v.exp_purpose.trim(), note: v.note.trim() })}>저장</button></div>
+      </div>
+    </div>
+  );
 }

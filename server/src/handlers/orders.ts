@@ -23,9 +23,10 @@ export function myItems(ctx: Ctx) {
   return { items: itemsWithRef(ctx, mine), stock: stockMap(ctx) };
 }
 
-/** 담기 전 필수 칸: 과제 태그 · 실험명 · 실험 목적 · 비고 · 내가 알아본 견적 단가 말고는 모두 (Product group은 화면에서 뺌) */
+/** 담기 전 필수 칸: 과제 태그 · 비고 · 내가 알아본 견적 단가 말고는 모두 (Product group은 화면에서 뺌) */
 const REQUIRED: [keyof OrderItem, string][] = [
   ['product_name', '품목명'], ['cat_no', 'Cat#'], ['brand', 'Brand'], ['size', '용량'], ['exp_type', '실험 분류'], ['storage_temp', '보관 온도'],
+  ['exp_name', '실험명'], ['exp_purpose', '실험 목적'],
 ];
 export function requireItemFields(it: Partial<OrderItem>) {
   const miss = REQUIRED.filter(([k]) => !String(it[k] ?? '').trim()).map(([, l]) => l);

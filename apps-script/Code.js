@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-29 12:50 (한국 시간) · 서버 버전 3b20905c
+// 물품 관리 API · 2026-12-29 14:30 (한국 시간) · 서버 버전 5825a453
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -33,7 +33,7 @@ var LabApp = (() => {
   });
 
   // server/src/version.ts
-  var SERVER_VERSION = "3b20905c";
+  var SERVER_VERSION = "5825a453";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -916,7 +916,9 @@ ${ctx.appUrl}` });
     ["brand", "Brand"],
     ["size", "용량"],
     ["exp_type", "실험 분류"],
-    ["storage_temp", "보관 온도"]
+    ["storage_temp", "보관 온도"],
+    ["exp_name", "실험명"],
+    ["exp_purpose", "실험 목적"]
   ];
   function requireItemFields(it) {
     const miss = REQUIRED.filter(([k]) => {
