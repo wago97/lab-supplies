@@ -91,6 +91,8 @@ type OnOrder = { qty: number; pending: number; ordered: number; expected_on: str
 /** 주문 필요: 재고 소진(0) 또는 ‘거의 떨어짐’ 신고 */
 const INV_PAGE = 10;
 const needsOrder = (r: InventoryItem) => r.quantity <= 0 || !!r.low_at;
+/** 왼쪽 물품 분류: 분류(Product group), 없으면 실험 분류, 둘 다 없을 때만 '미분류' */
+const groupOf = (r: InventoryItem) => r.category || r.exp_category || '미분류';
 /** 내가 관리하는 사이트(공용물품 관리자 · 동장, 행정 · 사이트 관리자는 전체) 중 주문이 필요한 품목이 있는 곳: [사이트, 개수] 많은 순 */
 function needSitesFor(me: ReturnType<typeof useSession>['me'], items: InventoryItem[]): [string, number][] {
   const s = me.scope;
@@ -134,14 +136,14 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
   const usedByMe = (r: InventoryItem) => (data?.myUsages || []).filter((u) => u.inventory_item_id === r.id && !u.undone_at).reduce((n, u) => n + u.quantity, 0);
   const cats = useMemo(() => {
     const m = new Map<string, number>();
-    rows.forEach((r) => m.set(r.category || '미분류', (m.get(r.category || '미분류') || 0) + 1));
+    rows.forEach((r) => m.set(groupOf(r), (m.get(groupOf(r)) || 0) + 1));
     return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [rows]);
   const t = term.trim().toLowerCase();
   // Cat#는 하이픈 · 띄어쓰기를 무시하고도 맞춘다 (11965-092 = 11965092)
   const tCat = catNorm(term);
   const match = (r: InventoryItem) => !t || (tCat.length >= 3 && r.cat_no_norm.includes(tCat)) || `${r.product_name} ${r.cat_no} ${r.brand} ${r.size} ${placeText(me, r)} ${TEMP_WORDS[r.storage_temp] || ''} ${isFreq(r) ? '자주 주문' : ''}`.toLowerCase().includes(t);
-  const inCat = (r: InventoryItem) => !cat || (cat === '__freq' ? isFreq(r) : cat === '__need' ? needsOrder(r) : cat === '__used' ? r.quantity <= 0 : (r.category || '미분류') === cat);
+  const inCat = (r: InventoryItem) => !cat || (cat === '__freq' ? isFreq(r) : cat === '__need' ? needsOrder(r) : cat === '__used' ? r.quantity <= 0 : groupOf(r) === cat);
   let shown = rows.filter(inCat).filter(match);
   shown = audit
     ? shown.sort((a, b) => placeText(me, a).localeCompare(placeText(me, b), 'ko') || a.product_name.localeCompare(b.product_name, 'ko'))
@@ -221,7 +223,7 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
     const file = `재고_${siteName(siteId)}_${ymd()}.xlsx`;
     exportList('inventory', file, [{ name: siteName(siteId), rows: [
       ['Product name', 'Brand', 'Cat#', '용량', '분류', '실험', '수량', '상태', '보관 온도', '보관 장소', '주문 중'],
-      ...shown.map((r) => [r.product_name, r.brand, r.cat_no, r.size, r.category || '미분류', r.exp_category, r.quantity, r.quantity <= 0 ? '재고 소진' : r.low_at ? '거의 떨어짐' : '', TEMP[r.storage_temp]?.long || '', placeText(me, r), onOrder(r) ? `${onOrder(r)!.qty}개` : '']),
+      ...shown.map((r) => [r.product_name, r.brand, r.cat_no, r.size, r.category, r.exp_category, r.quantity, r.quantity <= 0 ? '재고 소진' : r.low_at ? '거의 떨어짐' : '', TEMP[r.storage_temp]?.long || '', placeText(me, r), onOrder(r) ? `${onOrder(r)!.qty}개` : '']),
     ] }]).then((n) => setBanner({ file, n }));
   };
 
@@ -276,7 +278,7 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
           <button className="pill" style={{ justifyContent: 'space-between', borderRadius: 10, minHeight: 44 }} aria-pressed={cat === '__used'} onClick={() => setCat('__used')}>✓ 재고 소진<span className="n mono">{rows.filter((r) => r.quantity <= 0).filter(match).length}</span></button>
           <span className="small muted">마지막에 쓴 사람이 ‘−’나 ‘다 씀’으로 0을 만들면 재고 소진으로 여기에 모입니다. 골라서 한꺼번에 ‘주문 담기’를 할 수 있습니다.</span>
           <hr style={{ border: 0, borderTop: '1px solid #ECE8DE', width: '100%' }} />
-          {cats.map(([c]) => <button key={c} className="pill" style={{ justifyContent: 'space-between', borderRadius: 10, minHeight: 44 }} aria-pressed={cat === c} onClick={() => setCat(c)}>{c}<span className="n mono">{rows.filter((r) => (r.category || '미분류') === c).filter(match).length}</span></button>)}
+          {cats.map(([c]) => <button key={c} className="pill" style={{ justifyContent: 'space-between', borderRadius: 10, minHeight: 44 }} aria-pressed={cat === c} onClick={() => setCat(c)}>{c}<span className="n mono">{rows.filter((r) => groupOf(r) === c).filter(match).length}</span></button>)}
           <span className="small muted">분류는 주문할 때 고른 Product group을 그대로 씁니다. 입고하면 자동으로 분류됩니다. 줄마다 ‘수정’에서 분류 · 실험 분류 · 용량 등을 고칠 수 있습니다.</span>
           {canManage && rows.some((r) => !r.category || !r.size || !r.brand) && (
             <button className="btn outline sm" title="같은 Cat#로 주문했던 기록에서 빈 칸(분류 · 실험 분류 · 용량 · Brand)만 채웁니다. 이미 적힌 값은 바꾸지 않습니다."
@@ -328,7 +330,7 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
                       </td>
                       <td className="mono small">{r.cat_no}</td>
                       <td>{r.size || <span className="muted">미입력</span>}</td>
-                      <td><span className="tag5" style={r.category ? { background: '#EEF2FA', color: '#1E2F66' } : { background: '#F1EEE6', color: '#5E5646' }}>{r.category || '미분류'}</span><div className="sub">{r.exp_category}</div></td>
+                      <td>{r.category && <span className="tag5" style={{ background: '#EEF2FA', color: '#1E2F66' }}>{r.category}</span>}{r.exp_category && <div className="sub">{r.exp_category}</div>}{!r.category && !r.exp_category && <span className="tag5" style={{ background: '#F1EEE6', color: '#5E5646' }}>미분류</span>}</td>
                       <td className="num" style={{ fontWeight: 700, color: zero ? '#9E1F17' : low ? '#7A4D00' : undefined }}>
                         {audit ? r.quantity : <QtyCell r={r} canManage={canManage} onSave={(q) => saveQty(r, q)} />}
                       </td>

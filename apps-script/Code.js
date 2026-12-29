@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-29 14:41 (한국 시간) · 서버 버전 fc69e90a
+// 물품 관리 API · 2026-12-29 15:55 (한국 시간) · 서버 버전 bc8824e7
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -33,7 +33,7 @@ var LabApp = (() => {
   });
 
   // server/src/version.ts
-  var SERVER_VERSION = "fc69e90a";
+  var SERVER_VERSION = "bc8824e7";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -2175,9 +2175,9 @@ ${ctx.appUrl}` });
       storage_temp: TEMPS2.includes(p.storage_temp) ? p.storage_temp : "",
       quantity: 0,
       storage_place_id: String(p.storage_place_id || ""),
-      location2: "",
+      location2: String(p.location2 || ""),
       location3: "",
-      exp_category: "",
+      exp_category: String(p.exp_category || ""),
       last_received_at: "",
       source_item_id: "",
       zero_since: ""

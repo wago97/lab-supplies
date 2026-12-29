@@ -70,7 +70,7 @@ export function create(ctx: Ctx, p: any) {
     id: `inv_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, site_id: siteId, category: String(p.category || ''),
     product_name: name, brand: String(p.brand || ''), cat_no: String(p.cat_no || ''), cat_no_norm: catNorm(p.cat_no), size: String(p.size || ''),
     storage_temp: TEMPS.includes(p.storage_temp) ? p.storage_temp : '', quantity: 0, storage_place_id: String(p.storage_place_id || ''),
-    location2: '', location3: '', exp_category: '', last_received_at: '', source_item_id: '', zero_since: '',
+    location2: String(p.location2 || ''), location3: '', exp_category: String(p.exp_category || ''), last_received_at: '', source_item_id: '', zero_since: '',
   });
   return { inventory: setStockQty(ctx, inv, q) };
 }
