@@ -30,6 +30,8 @@ export function headCanEdit(scope: Scope, it: OrderItem): boolean {
 export function canReceive(scope: Scope, it: OrderItem): boolean {
   if (scope.siteAdmin || scope.adminOfficer) return true;
   if (scope.managerSiteIds.includes(it.site_id) || scope.headSiteIds.includes(it.site_id)) return true;
+  // 그 동(근무 사이트)에 속한 사람은 누구나 수령 처리
+  if (scope.workSiteId && scope.workSiteId === it.site_id) return true;
   return it.kind === 'personal' && scope.leadTeamIds.includes(it.team_id);
 }
 

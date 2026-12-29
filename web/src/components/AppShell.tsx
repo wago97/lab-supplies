@@ -98,7 +98,7 @@ export function AppShell() {
           <Item to="/inventory" icon="box" label="재고" title="주문하기 전에 재고부터 확인하세요" />
           <Item to="/order" icon="plus" label="주문 요청" badge={todo?.cart} outline title="담아 둔 품목 수" />
           <Item to="/inbox" icon="inbox" label="알림" badge={inbox.data?.unread} title="읽지 않음" />
-          {!approver && !admin && <Item to="/receiving" icon="truck" label="입고 현황" title="내가 신청한 물품의 주문 · 입고 현황" />}
+          {!approver && !admin && (me.scope.workSiteId ? <Item to="/receiving" icon="truck" label="입고" badge={todo?.receiving} title="내 동으로 온 물품 수령 처리 · 내가 신청한 물품 입고 현황" /> : <Item to="/receiving" icon="truck" label="입고 현황" title="내가 신청한 물품의 주문 · 입고 현황" />)}
           <div className="sec">보관 관리</div>
           <Item to="/cell" icon="cell" label="Cell 보관" />
           <Item to="/ecoli" icon="ecoli" label="E.coli stock" />
@@ -120,7 +120,7 @@ export function AppShell() {
               <Item to="/settings" icon="gear" label="설정" />
             </>
           )}
-          <p className="help">역할에 따라 메뉴가 달라집니다. 승인함 · 입고는 팀장 · 공용물품 관리자 · 동장, 최종 주문장 · 알림 보내기 · 보관 신청 승인은 행정담당자와 사이트 관리자에게 보입니다.</p>
+          <p className="help">역할에 따라 메뉴가 달라집니다. 승인함은 팀장 · 공용물품 관리자 · 동장, 입고(수령 처리)는 그 동 사람 누구나, 최종 주문장 · 알림 보내기 · 보관 신청 승인은 행정담당자와 사이트 관리자에게 보입니다.</p>
           <p className="help mono" style={{ marginTop: 4 }}>버전 {__BUILD__}</p>
           <ServerVersion v={me.server_version} />
         </nav>

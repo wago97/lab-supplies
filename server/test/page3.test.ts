@@ -492,4 +492,24 @@ describe('팀별 한 달 금액 · 예산', () => {
     r = off('frequentList', {});
     expect([r.items[0].count, r.strict]).toEqual([4, true]);
   });
+  it('그 동(근무 사이트) 사람은 누구나 수령 처리, 다른 동 사람은 못 함 · 내 신청은 보기만', () => {
+    const env = makeEnv();
+    const add = (id: string, site: string) => env.db.transact(() => env.db.insert('users', { id, name: id, email: `${id}@lab.test`, roles: [], team_id: 'team_2', work_site_id: site, enrollment: 'enrolled', active: true, registered_by: '', registered_at: '', last_login_at: '' }));
+    add('u_s20', 'site_20'); add('u_s81', 'site_81');
+    const off = env.as('u_officer');
+    const m = env.as('u_member');
+    const b = m('cart.add', { ...ITEM, cat_no: 'X-5' }).items[0];
+    m('order.submit', {});
+    env.as('u_lead')('approval.approve', { lines: [{ id: b.id }] });
+    off('final.confirm', { itemId: b.id, vendor_name: 'V', unit_price: 100 });
+    confirmQuotes(env, [b.id]);
+    off('final.order', { ids: [b.id] });
+    // 다른 동 사람: 목록에 없음 · 수령 불가
+    expect(env.as('u_s81')('receivingList', {}).items.find((x: any) => x.id === b.id)).toBeUndefined();
+    expect(() => env.as('u_s81')('receive.full', { ids: [b.id] })).toThrow();
+    // 같은 동(20동) 사람이면 누구나 수령
+    expect(env.as('u_s20')('receivingList', {}).items.find((x: any) => x.id === b.id).can_receive).toBe(true);
+    env.as('u_s20')('receive.full', { ids: [b.id] });
+    expect(env.db.get('order_items', b.id)!.status).toBe('received');
+  });
 });

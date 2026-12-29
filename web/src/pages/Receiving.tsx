@@ -28,7 +28,7 @@ function ShortChoice({ value, onChange, short }: { value: string; onChange: (v: 
 export function Receiving() {
   const { me } = useSession();
   // 입고 처리 역할이 없으면 내가 신청한 물품의 입고 현황(보기 전용)
-  if (!hasApproval(me.scope) && !isAdminish(me.scope)) return <MyReceiving />;
+  if (!hasApproval(me.scope) && !isAdminish(me.scope) && !me.scope.workSiteId) return <MyReceiving />;
   return <ReceivingDesk />;
 }
 
@@ -179,7 +179,7 @@ function ReceivingDesk() {
           <h1>입고</h1>
           <p>물품이 도착하면 <b>보관 온도</b>를 확인하고 <b>물품 수령</b>을 누른 뒤 확인하면 끝입니다. 수령일과 수령자가 기록되고, 해당 사이트 재고에 자동으로 추가됩니다.</p>
         </div>
-        <span className="chip" style={{ background: '#fff', border: '1px solid #E2DDD0', color: '#4A5063', height: 32 }}>공용물품 관리자 · 동장 · 팀장 · 행정담당자 · 사이트 관리자만 사용</span>
+        <span className="chip" style={{ background: '#fff', border: '1px solid #E2DDD0', color: '#4A5063', height: 32 }}>그 동(근무 사이트) 사람이면 누구나 · 담당 공용물품 관리자 · 동장 · 팀장 · 행정</span>
       </div>
       <div className="grid4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(240px, 100%), 1fr))' }}>
         {[['1', '수령 기록 · 예상 입고일', '수령일은 오늘, 수령자는 누른 사람으로 자동 입력. 예상 입고일은 주문일에 견적서의 납기를 더한 날이고, 지나면 ‘지연’으로 표시'],
@@ -217,7 +217,7 @@ function ReceivingDesk() {
           const changed = qOf(it) !== remain(it);
           return (
             <div key={it.id} className="row" style={{ padding: '16px 24px', borderTop: '1px solid #ECE8DE', alignItems: 'flex-start', flexWrap: 'wrap', background: sel.has(it.id) ? '#F3F5FB' : undefined }}>
-              <input type="checkbox" aria-label={`${it.product_name} 선택`} checked={sel.has(it.id)} onChange={() => setSel((x) => { const s = new Set(x); s.has(it.id) ? s.delete(it.id) : s.add(it.id); return s; })} style={{ width: 18, height: 18, marginTop: 4 }} />
+              {(it as any).can_receive === false ? <span style={{ width: 18 }} /> : <input type="checkbox" aria-label={`${it.product_name} 선택`} checked={sel.has(it.id)} onChange={() => setSel((x) => { const s = new Set(x); s.has(it.id) ? s.delete(it.id) : s.add(it.id); return s; })} style={{ width: 18, height: 18, marginTop: 4 }} />}
               <div className="col" style={{ gap: 4, minWidth: 0, flex: '2 1 300px' }}>
                 <b>{it.product_name}</b>
                 <span className="small muted"><span className="mono">{it.cat_no}</span> · {[it.brand, it.size].filter(Boolean).join(' · ')}</span>
@@ -238,6 +238,7 @@ function ReceivingDesk() {
                   {isAdminish(me.scope) && <button className="link-btn small" style={{ marginLeft: 6 }} onClick={() => setExpected(it)}>고치기</button>}
                 </span>
               </div>
+              {(it as any).can_receive === false ? <div className="small muted" style={{ width: 300, textAlign: 'right' }}>내가 신청한 물품 · {siteName(it.site_id)}으로 배송<br />그 동 사람이 수령합니다</div> : <>
               <div className="col" style={{ gap: 2, alignItems: 'flex-end', width: 124 }}>
                 <span className="small muted">수령 수량</span>
                 <input className="input num" type="number" min={1} aria-label={`${it.product_name} 수령 수량`} style={{ width: 84, height: 40, fontSize: 16, fontWeight: 700, borderColor: changed ? '#C98500' : undefined }}
@@ -257,6 +258,7 @@ function ReceivingDesk() {
                   )}
                 </div>
               </div>
+              </>}
             </div>
           );
         })}

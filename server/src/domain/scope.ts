@@ -39,6 +39,7 @@ export function computeScope(db: Db, user: User, now: Date = new Date()): Scope 
     managerSiteIds: Array.from(mgr),
     headSiteIds: Array.from(head),
     via,
+    workSiteId: user.work_site_id || '',
   };
 }
 

@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-29 16:26 (한국 시간) · 서버 버전 3ff6ada5
+// 물품 관리 API · 2026-12-29 16:31 (한국 시간) · 서버 버전 cc5a0da9
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -33,7 +33,7 @@ var LabApp = (() => {
   });
 
   // server/src/version.ts
-  var SERVER_VERSION = "3ff6ada5";
+  var SERVER_VERSION = "cc5a0da9";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -162,7 +162,8 @@ var LabApp = (() => {
       leadTeamIds: Array.from(lead),
       managerSiteIds: Array.from(mgr),
       headSiteIds: Array.from(head),
-      via
+      via,
+      workSiteId: user.work_site_id || ""
     };
   }
   function hasOwnApproval(db, userId) {
@@ -828,6 +829,7 @@ ${ctx.appUrl}` });
   function canReceive(scope, it) {
     if (scope.siteAdmin || scope.adminOfficer) return true;
     if (scope.managerSiteIds.includes(it.site_id) || scope.headSiteIds.includes(it.site_id)) return true;
+    if (scope.workSiteId && scope.workSiteId === it.site_id) return true;
     return it.kind === "personal" && scope.leadTeamIds.includes(it.team_id);
   }
   function actedFor(scope, it) {
@@ -1763,8 +1765,7 @@ ${ctx.appUrl}` });
 
   // server/src/handlers/receiving.ts
   function list2(ctx) {
-    const handler = hasApproval(ctx.scope) || isAdminish(ctx.scope);
-    const items = ctx.db.all("order_items").filter((it) => (it.status === "ordered" || it.status === "received") && (handler ? canReceive(ctx.scope, it) : it.requester_id === ctx.user.id));
+    const items = ctx.db.all("order_items").filter((it) => (it.status === "ordered" || it.status === "received") && (canReceive(ctx.scope, it) || it.requester_id === ctx.user.id)).map((it) => ({ ...it, can_receive: canReceive(ctx.scope, it) }));
     const invIds = new Set(items.map((i) => i.inventory_item_id).filter(Boolean));
     return { items: items.map((it) => it.expected_on || it.status !== "ordered" ? it : { ...it, expected_on: expectedOf(it) }), inventory: ctx.db.all("inventory_items").filter((r) => invIds.has(r.id)) };
   }

@@ -188,6 +188,8 @@ export interface Scope {
   headSiteIds: string[];
   /** 대리로 받은 범위: 'lead:팀' · 'mgr:사이트' · 'head:사이트' → 원래 승인자 */
   via: Record<string, string>;
+  /** 근무 사이트(동): 그 동으로 온 물품은 누구나 수령 처리할 수 있다 */
+  workSiteId?: string;
 }
 
 export interface MeResponse {
