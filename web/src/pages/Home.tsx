@@ -122,12 +122,6 @@ export function Home() {
           <h1>홈</h1>
           <p>내 주문 요청의 진행 상황과 이번 차수 마감을 확인합니다.</p>
         </div>
-        <div className="row">
-          <Link to="/inventory" className="btn outline" title="주문하기 전에 사이트 재고에 같은 품목이 있는지 먼저 확인하세요"><Icon name="box" />재고 먼저 확인</Link>
-          {cart.length > 0 && <Link to="/order" className="btn outline">담아 둔 품목 {cart.length}건 이어서 담기</Link>}
-          {cart.length === 0 && <Link to="/order" className="btn outline">이전 주문 다시 담기</Link>}
-          <Link to="/order" className="btn primary"><Icon name="add" />새 주문 요청</Link>
-        </div>
       </div>
       <TodoCard />
       <div className="grid2">
@@ -165,6 +159,11 @@ export function Home() {
         <button className="kpi" aria-pressed={kpi === 'received'} title="누르면 아래 표에 이 상태의 품목만 보여 줍니다" onClick={() => pickKpi('received')}><span className="l" style={{ color: '#145C36' }}>입고 완료</span><span className="v">{counts.received}</span><span className="s">최근 30일</span></button>
       </div>
       <section className="card clip" ref={tableRef} style={{ scrollMarginTop: 16 }}>
+        <div className="row" style={{ justifyContent: 'flex-end', gap: 8, padding: '20px 24px 0' }}>
+          <Link to="/inventory" className="btn outline sm" title="주문하기 전에 사이트 재고에 같은 품목이 있는지 먼저 확인하세요"><Icon name="box" />재고 먼저 확인</Link>
+          {cart.length > 0 ? <Link to="/order" className="btn outline sm">담아 둔 품목 {cart.length}건 이어서 담기</Link> : <Link to="/order" className="btn outline sm">이전 주문 다시 담기</Link>}
+          <Link to="/order" className="btn primary sm"><Icon name="add" />새 주문 요청</Link>
+        </div>
         <div className="card-head">
           <div className="row" style={{ gap: 10 }}>
             <h2>내 주문 요청</h2>
