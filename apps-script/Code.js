@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-29 16:39 (한국 시간) · 서버 버전 22b1a473
+// 물품 관리 API · 2026-12-29 16:55 (한국 시간) · 서버 버전 baf308c1
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -34,7 +34,7 @@ var LabApp = (() => {
   });
 
   // server/src/version.ts
-  var SERVER_VERSION = "22b1a473";
+  var SERVER_VERSION = "baf308c1";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -1874,6 +1874,15 @@ ${ctx.appUrl}` });
     audit(ctx, "receive", r.fileId, "slip_ocr", "", `${r.text.length}자`);
     return r;
   }
+  function ocrLabel(ctx, p) {
+    const b64 = String((p == null ? void 0 : p.image) || "");
+    if (!b64) fail("bad_input", "사진을 고르세요.");
+    if (b64.length > 12e6) fail("bad_input", "사진이 너무 큽니다. 다시 찍어 주세요.");
+    const mime = /^image\/(jpeg|png|webp)$/.test(String(p == null ? void 0 : p.mime)) ? String(p.mime) : "image/jpeg";
+    if (!ctx.ocr) fail("unsupported", "여기서는 사진 글자 인식을 쓸 수 없습니다(테스트 페이지). 옆 칸에 Cat#나 품목명을 적어 보세요.");
+    const name = `시약병_${kstDate(ctx.now)}_${ctx.user.name}.jpg`.replace(/[\\/:*?"<>|]/g, "_");
+    return ctx.ocr(b64, mime, name);
+  }
 
   // server/src/domain/frequent.ts
   function frequentKeys(items, now, months, minOrders) {
@@ -3359,6 +3368,7 @@ ${ctx.appUrl}` });
     "receive.full": W(full),
     "receive.lines": W(lines),
     "receive.ocr": W(ocr),
+    "ocr.label": W(ocrLabel),
     "receive.setExpected": W(setExpected),
     "receive.partial": W(partial),
     "receive.undo": W(undo),

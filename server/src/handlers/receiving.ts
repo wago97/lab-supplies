@@ -125,3 +125,14 @@ export function ocr(ctx: Ctx, p: any) {
   audit(ctx, 'receive', r.fileId, 'slip_ocr', '', `${r.text.length}자`);
   return r;
 }
+
+/** 시약병 · 라벨 사진 → 글자 (로그인한 누구나: 재고에서 품목 찾기용) */
+export function ocrLabel(ctx: Ctx, p: any) {
+  const b64 = String(p?.image || '');
+  if (!b64) fail('bad_input', '사진을 고르세요.');
+  if (b64.length > 12_000_000) fail('bad_input', '사진이 너무 큽니다. 다시 찍어 주세요.');
+  const mime = /^image\/(jpeg|png|webp)$/.test(String(p?.mime)) ? String(p.mime) : 'image/jpeg';
+  if (!ctx.ocr) fail('unsupported', '여기서는 사진 글자 인식을 쓸 수 없습니다(테스트 페이지). 옆 칸에 Cat#나 품목명을 적어 보세요.');
+  const name = `시약병_${kstDate(ctx.now)}_${ctx.user.name}.jpg`.replace(/[\\/:*?"<>|]/g, '_');
+  return ctx.ocr!(b64, mime, name);
+}

@@ -88,6 +88,7 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   'receive.full': W(receiving.full),
   'receive.lines': W(receiving.lines),
   'receive.ocr': W(receiving.ocr),
+  'ocr.label': W(receiving.ocrLabel),
   'receive.setExpected': W(receiving.setExpected),
   'receive.partial': W(receiving.partial),
   'receive.undo': W(receiving.undo),

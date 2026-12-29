@@ -1,5 +1,7 @@
 import { catNorm } from '../../../server/src/domain/catNorm';
 import { useEffect, useMemo, useState } from 'react';
+import { shrinkImage } from '../lib/image';
+import { matchLabel } from '../../../server/src/domain/labelMatch';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
@@ -122,6 +124,7 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
   const [pick, setPick] = useState<string[]>([]);
   const [edit, setEdit] = useState<InventoryItem | null>(null);
   const [adding, setAdding] = useState(false);
+  const [labelOpen, setLabelOpen] = useState(false);
   const [audit, setAudit] = useState(false);
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [banner, setBanner] = useState<{ file: string; n: number } | null>(null);
@@ -247,6 +250,7 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
       <div className="row">
         <input className="input grow" style={{ maxWidth: 520, height: 48 }} aria-label="이 사이트 재고 검색" placeholder="품목명 · Cat# · Brand · 보관 장소 · 보관 온도" value={term} onChange={(e) => setTerm(e.target.value)} />
         <div className="grow" />
+        <button className="btn primary" onClick={() => setLabelOpen(true)} title="시약병 라벨(Cat# · 용량)을 찍으면 재고에서 찾아 바로 사용(−) 처리합니다">📷 시약병 사진으로 찾기</button>
         <button className="btn outline" onClick={exportRows} disabled={!shown.length}><Icon name="download" />엑셀로 받기</button>
         {canManage && !audit && <button className="btn beige" onClick={() => { setAudit(true); setCat(''); }}><Icon name="check" />재고 실사</button>}
         {canManage && !audit && <button className="btn outline" onClick={() => setAdding(true)}>재고 직접 추가</button>}
@@ -402,6 +406,7 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
       </section>
       <p className="small muted" style={{ margin: 0 }}><b>소모 처리</b>는 누구나 할 수 있고, 내가 한 소모 처리는 되돌릴 수 있습니다. 수량이 0이 되어도 품목은 목록에 남아 0으로 보이고, 0이 된 날짜가 함께 표시됩니다. 임의의 수량 조정과 보관 장소 · 보관 온도 수정은 공용물품 관리자 · 동장 · 팀장 · 행정담당자 · 사이트 관리자만 할 수 있습니다. ‘엑셀로 받기’는 누구나 쓸 수 있고, 지금 보이는 목록(분류 · 검색 반영)을 그대로 받습니다.</p>
       {edit && <EditDialog r={edit} onClose={() => setEdit(null)} />}
+      {labelOpen && data && <LabelUse items={data.items} siteId={siteId} onClose={() => setLabelOpen(false)} />}
       {adding && <EditDialog siteId={siteId} onClose={() => setAdding(false)} />}
     </>
   );
@@ -483,5 +488,78 @@ function QtyCell({ r, canManage, onSave }: { r: InventoryItem; canManage: boolea
       value={v} disabled={busy} onChange={(e) => setV(e.target.value.replace(/[^\d]/g, ''))}
       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } if (e.key === 'Escape') { setV(String(r.quantity)); (e.target as HTMLInputElement).blur(); } }}
       onBlur={commit} />
+  );
+}
+
+/** 시약병 사진(또는 직접 적은 Cat#) → 재고에서 찾기 → 사용 수량만큼 빼기 */
+function LabelUse({ items, siteId, onClose }: { items: InventoryItem[]; siteId: string; onClose: () => void }) {
+  const { me, siteName } = useSession();
+  const act = useAct();
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [text, setText] = useState('');
+  const [preview, setPreview] = useState('');
+  const [hits, setHits] = useState<{ id: string; score: number; why: string }[] | null>(null);
+  const [qty, setQty] = useState<Record<string, string>>({});
+  const run = (t: string) => {
+    const h = matchLabel(t, items.map((r) => ({ id: r.id, product_name: r.product_name, cat_no: r.cat_no, size: r.size, brand: r.brand })), 12);
+    // 지금 보고 있는 동의 재고를 먼저
+    const byId = new Map(items.map((r) => [r.id, r]));
+    h.sort((a, b) => Number(byId.get(b.id)?.site_id === siteId) - Number(byId.get(a.id)?.site_id === siteId) || b.score - a.score);
+    setHits(h);
+  };
+  const pick = async (f: File) => {
+    setErr(''); setHits(null); setBusy('사진을 줄이는 중…');
+    try {
+      setPreview(URL.createObjectURL(f));
+      const { b64, mime } = await shrinkImage(f);
+      setBusy('글자를 읽는 중… (10초쯤 걸립니다)');
+      const r = await api<{ text: string }>('ocr.label', { image: b64, mime });
+      setText(r.text); run(r.text);
+    } catch (e: any) { setErr(e.message || String(e)); } finally { setBusy(''); }
+  };
+  const use = (r: InventoryItem, n: number) => act('inventory.use', { id: r.id, qty: n }, r.quantity - n <= 0 ? `${r.product_name} · 재고 소진으로 바뀌었습니다` : `${r.product_name} · ${n}개 뺐습니다 (남은 ${r.quantity - n})`).then(onClose);
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="dialog wide" role="dialog" aria-modal="true" aria-labelledby="lbl-t" style={{ maxWidth: 900 }}>
+        <h2 id="lbl-t">📷 시약병 사진으로 찾기</h2>
+        <p className="small muted" style={{ margin: 0 }}>병 라벨의 <b>Cat#와 용량</b>이 잘 보이게 찍으면 재고에서 찾아 줍니다. 찾은 품목에서 쓴 수량만큼 빼면 됩니다. 사진이 안 되면 Cat#나 품목명을 직접 적어도 됩니다.</p>
+        <div className="row" style={{ gap: 12, alignItems: 'center' }}>
+          <label className="btn outline" style={{ cursor: busy ? 'default' : 'pointer' }}>
+            {preview ? '다른 사진' : '사진 찍기 · 고르기'}
+            <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} disabled={!!busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void pick(f); }} />
+          </label>
+          <input className="input" style={{ flex: 1 }} placeholder="또는 Cat# · 품목명 적기 (예: 25200-056)" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && text.trim()) run(text); }} />
+          <button className="btn outline sm" disabled={!text.trim()} onClick={() => run(text)}>찾기</button>
+          {preview && <img src={preview} alt="찍은 시약병" style={{ width: 90, height: 90, objectFit: 'cover', borderRadius: 8, border: '1px solid #E2DDD0' }} />}
+        </div>
+        {busy && <div className="small" style={{ color: '#001871' }}>{busy}</div>}
+        {err && <div className="err" role="alert">{err}</div>}
+        {hits && (hits.length === 0
+          ? <div className="empty"><b>재고에서 찾지 못했습니다</b>라벨을 더 가까이, 반듯하게 다시 찍거나 Cat#를 직접 적어 보세요.</div>
+          : <div className="tbl-wrap" style={{ maxHeight: 420, overflow: 'auto' }}>
+            <table className="tbl">
+              <thead><tr><th>품목</th><th>동 · 보관 장소</th><th className="right">남은 수량</th><th className="right">쓴 수량</th><th></th></tr></thead>
+              <tbody>{hits.map((h) => {
+                const r = items.find((x) => x.id === h.id)!;
+                const n = Math.max(1, Math.min(r.quantity, Number(qty[r.id] ?? 1) || 1));
+                const p = me.places.find((x) => x.id === r.storage_place_id);
+                return (
+                  <tr key={r.id} style={r.site_id === siteId ? undefined : { opacity: 0.75 }}>
+                    <td><b>{r.product_name}</b><div className="sub"><span className="mono">{r.cat_no || 'Cat# 없음'}</span>{r.size ? ` · ${r.size}` : ''}{r.brand ? ` · ${r.brand}` : ''}</div><div className="sub" style={{ color: '#1E5C35' }}>{h.why}</div></td>
+                    <td className="small">{siteName(r.site_id)}{r.site_id !== siteId && ' (다른 동)'}<div className="sub">{[p?.name, r.location2].filter(Boolean).join(' · ') || '보관 장소 미지정'}</div></td>
+                    <td className="num" style={{ color: r.quantity <= 0 ? '#B42318' : undefined }}>{r.quantity}</td>
+                    <td className="right"><input className="input sm num" type="number" min={1} max={r.quantity} style={{ width: 70 }} aria-label="쓴 수량" disabled={r.quantity <= 0} value={qty[r.id] ?? '1'} onChange={(e) => setQty({ ...qty, [r.id]: e.target.value })} /></td>
+                    <td className="nowrap">{r.quantity > 0
+                      ? <><button className="btn primary sm" onClick={() => use(r, n)}>−{n} 사용</button>{' '}<button className="btn ghost sm" onClick={() => use(r, r.quantity)}>다 씀</button></>
+                      : <span className="small muted">재고 소진</span>}</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>)}
+        <div className="acts"><button className="btn ghost" onClick={onClose}>닫기</button></div>
+      </div>
+    </div>
   );
 }
