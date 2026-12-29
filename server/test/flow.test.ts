@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeEnv, ITEM } from './helpers';
+import { makeEnv, ITEM, confirmQuotes } from './helpers';
 import { handle } from '../src/router';
 
 describe('로그인', () => {
@@ -52,6 +52,7 @@ describe('주문 흐름', () => {
     // 단가를 넣으면 최저가가 기본 확정 업체가 된다
     expect(db.get('order_items', it1.id)!.vendor_col).toBe(1);
     expect(db.get('order_items', it1.id)!.item_no).toMatch(/^2610-2-01$/);
+    confirmQuotes({ db, as } as any, [it1.id]);
     off('final.order', { ids: [it1.id], ordered_at: '2026-10-21' });
     const ordered = db.get('order_items', it1.id)!;
     expect(ordered.status).toBe('ordered');

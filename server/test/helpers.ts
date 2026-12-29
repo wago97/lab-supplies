@@ -50,3 +50,13 @@ export function makeEnv(start = '2026-10-07T10:00:00+09:00') {
 }
 
 export const ITEM = { kind: 'personal', site_id: 'site_20', team_id: 'team_1', product_name: 'DMEM', cat_no: '11965-092', quantity: 2, product_group: 'Medium', storage_temp: '4C', brand: 'Gibco', size: '500 mL', exp_type: 'Cell culture', note: '-', exp_name: '세포 배양', exp_purpose: '유지 배양' };
+
+/** 견적 확인 받기: 행정이 요청 → 승인자(개인물품 팀장, 공용물품 공용물품 관리자)가 승인 */
+export function confirmQuotes(e: ReturnType<typeof makeEnv>, ids: string[]) {
+  e.as('u_officer')('final.requestReview', { ids });
+  for (const id of ids) {
+    const it = e.db.get('order_items', id)!;
+    const uid = it.kind === 'personal' ? e.db.get('teams', it.team_id)!.lead_user_id : e.db.get('sites', it.site_id)!.manager_user_id;
+    e.as(uid)('approval.quoteApprove', { lines: [{ id }] });
+  }
+}

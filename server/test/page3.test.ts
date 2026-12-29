@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeEnv, ITEM } from './helpers';
+import { makeEnv, ITEM, confirmQuotes } from './helpers';
 import { recommendCandidates, occupancy, checkPutPlaces } from '../src/domain/storage';
 
 function toQuoting(env: ReturnType<typeof makeEnv>) {
@@ -37,6 +37,7 @@ describe('최종 주문장 견적', () => {
     expect(r).toEqual({ applied: 1, skipped: 1 });
     const q = env.db.all('quotes').find((x) => x.item_id === id)!;
     expect([q.source, q.lead_days]).toEqual(['excel', 5]);
+    confirmQuotes(env, [id]);
     off('final.order', { ids: [id], ordered_at: '2026-10-21' });
     expect(env.db.get('order_items', id)!.expected_on).toBe('2026-10-26');
   });
@@ -47,6 +48,7 @@ describe('입고 수령 수량', () => {
     const id = toQuoting(env);
     const off = env.as('u_officer');
     off('final.confirm', { itemId: id, vendor_name: '코아', unit_price: 1000 });
+    confirmQuotes(env, [id]);
     off('final.order', { ids: [id] });
     return id;
   };
@@ -237,6 +239,7 @@ describe('재고: 거의 떨어짐 · − / + · 주문장으로 채우기', () 
     env.as('u_lead')('approval.approve', { lines: [{ id: a.id }] });
     off('final.setColumn', { roundId: 'r1', column_no: 1, vendor_name: 'A' });
     off('final.setQuote', { itemId: a.id, column_no: 1, unit_price: 100 });
+    confirmQuotes(env, [a.id]);
     off('final.order', { ids: [a.id], ordered_at: '2026-10-21' });
     env.as('u_mgr')('receive.full', { ids: [a.id] });
     const after = env.db.get('inventory_items', inv[0].id)!;
@@ -340,6 +343,7 @@ describe('팀별 한 달 금액 · 예산', () => {
     expect([t.budget, t.planned, t.pending]).toEqual([5000000, 20000, 6000]);
     off('final.setColumn', { roundId: 'r1', column_no: 1, vendor_name: 'A' });
     off('final.setQuote', { itemId: a.id, column_no: 1, unit_price: 9000 });
+    confirmQuotes(env, [a.id]);
     off('final.order', { ids: [a.id] });
     r = m('teamMonth', {});
     t = r.teams.find((x: any) => x.team_id === 'team_1');
@@ -405,18 +409,36 @@ describe('팀별 한 달 금액 · 예산', () => {
     expect(off('pastList', { q: 'serolog' }).items.length).toBe(1);
     expect(() => env.as('u_member')('past.update', { id: row.id, product_name: 'x' })).toThrow();
   });
-  it('팀장이 승인할 때 "견적 받은 뒤 다시 확인"을 고르면 견적 확인 전에는 주문 불가', () => {
+  it('모든 품목은 승인자 견적 확인 전에는 주문 불가, 확인 뒤 금액이 바뀌면 다시 요청', () => {
     const env = makeEnv();
     const off = env.as('u_officer');
     const m = env.as('u_member');
     const a = m('cart.add', { ...ITEM, requester_quote_price: 10000 }).items[0];
     m('order.submit', {});
-    env.as('u_lead')('approval.approve', { lines: [{ id: a.id }], quote_review: true });
+    env.as('u_lead')('approval.approve', { lines: [{ id: a.id }] });
     off('final.setColumn', { roundId: 'r1', column_no: 1, vendor_name: 'A' });
     off('final.setQuote', { itemId: a.id, column_no: 1, unit_price: 12000 });
-    expect(() => off('final.order', { ids: [a.id] })).toThrow(/다시 확인/);
+    expect(() => off('final.order', { ids: [a.id] })).toThrow(/견적 확인을 받아야/);
     off('final.requestReview', { ids: [a.id] });
     env.as('u_lead')('approval.quoteApprove', { lines: [{ id: a.id }] });
+    off('final.setQuote', { itemId: a.id, column_no: 1, unit_price: 13000 });
+    expect(() => off('final.order', { ids: [a.id] })).toThrow(/바뀌었습니다/);
+    off('final.requestReview', { ids: [a.id] });
+    env.as('u_lead')('approval.quoteApprove', { lines: [{ id: a.id }] });
+    off('final.order', { ids: [a.id] });
+  });
+  it('공용물품도 공용물품 관리자 견적 확인을 받아야 주문', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    const m = env.as('u_member');
+    const a = m('cart.add', { ...ITEM, kind: 'common', requester_quote_price: 5000 }).items[0];
+    m('order.submit', {});
+    env.as('u_mgr')('approval.approve', { lines: [{ id: a.id }] });
+    off('final.confirm', { itemId: a.id, vendor_name: 'B', unit_price: 5000 });
+    expect(() => off('final.order', { ids: [a.id] })).toThrow(/견적 확인을 받아야/);
+    off('final.requestReview', { ids: [a.id] });
+    expect(() => env.as('u_lead')('approval.quoteApprove', { lines: [{ id: a.id }] })).toThrow();
+    env.as('u_mgr')('approval.quoteApprove', { lines: [{ id: a.id }] });
     off('final.order', { ids: [a.id] });
   });
   it('팀장 승인 → 행정담당자 알림(견적 요청)이 한 건으로 모이고, 이메일은 고를 때만', () => {

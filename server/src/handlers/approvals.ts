@@ -49,8 +49,8 @@ export function approve(ctx: Ctx, p: any) {
     const ap = num(l.approver_price);
     if (ap !== null) patch.approver_price = ap;
     // 견적을 받은 뒤 승인자가 다시 확인하겠다고 고른 품목: 행정이 견적 확인 요청을 보내고 승인받기 전에는 주문하지 않는다
-    if (l.quote_review === true || p.quote_review === true) Object.assign(patch, { qr_state: 'wanted', qr_note: '', qr_amount: null, qr_at: at, qr_by: '' });
-    else if (it.qr_state) Object.assign(patch, { qr_state: '' });
+    // 견적 확인은 이제 모든 품목이 거친다 (행정이 견적을 올리면 승인자가 다시 확인)
+    if (it.qr_state) Object.assign(patch, { qr_state: '' });
     audit(ctx, 'order_item', it.id, 'approve', it.status, 'quote_wait', q !== null && q !== it.quantity ? `수량 ${it.quantity} → ${q}` : '');
     return patchItem(ctx, it.id, patch);
   });
