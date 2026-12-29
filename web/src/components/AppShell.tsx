@@ -98,6 +98,7 @@ export function AppShell() {
           <Item to="/inventory" icon="box" label="재고" title="주문하기 전에 재고부터 확인하세요" />
           <Item to="/order" icon="plus" label="주문 요청" badge={todo?.cart} outline title="담아 둔 품목 수" />
           <Item to="/inbox" icon="inbox" label="알림" badge={inbox.data?.unread} title="읽지 않음" />
+          {!approver && !admin && <Item to="/receiving" icon="truck" label="입고 현황" title="내가 신청한 물품의 주문 · 입고 현황" />}
           <div className="sec">보관 관리</div>
           <Item to="/cell" icon="cell" label="Cell 보관" />
           <Item to="/ecoli" icon="ecoli" label="E.coli stock" />

@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-29 16:07 (한국 시간) · 서버 버전 0cb9e668
+// 물품 관리 API · 2026-12-29 16:26 (한국 시간) · 서버 버전 3ff6ada5
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -33,7 +33,7 @@ var LabApp = (() => {
   });
 
   // server/src/version.ts
-  var SERVER_VERSION = "0cb9e668";
+  var SERVER_VERSION = "3ff6ada5";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -1763,7 +1763,8 @@ ${ctx.appUrl}` });
 
   // server/src/handlers/receiving.ts
   function list2(ctx) {
-    const items = ctx.db.all("order_items").filter((it) => (it.status === "ordered" || it.status === "received") && canReceive(ctx.scope, it));
+    const handler = hasApproval(ctx.scope) || isAdminish(ctx.scope);
+    const items = ctx.db.all("order_items").filter((it) => (it.status === "ordered" || it.status === "received") && (handler ? canReceive(ctx.scope, it) : it.requester_id === ctx.user.id));
     const invIds = new Set(items.map((i) => i.inventory_item_id).filter(Boolean));
     return { items: items.map((it) => it.expected_on || it.status !== "ordered" ? it : { ...it, expected_on: expectedOf(it) }), inventory: ctx.db.all("inventory_items").filter((r) => invIds.has(r.id)) };
   }

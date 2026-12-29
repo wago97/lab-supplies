@@ -6,12 +6,14 @@ import { fail, kstIso, num } from '../util';
 import { canReceive } from '../domain/routing';
 import { addReceivedToStock, setStockQty } from '../domain/inventory';
 import { audit } from '../domain/audit';
-import { isAdminish } from '../domain/scope';
+import { hasApproval, isAdminish } from '../domain/scope';
 import { loadItem, loadItems, patchItem } from './common';
 import { notifyItems } from './notices';
 
 export function list(ctx: Ctx) {
-  const items = ctx.db.all('order_items').filter((it) => (it.status === 'ordered' || it.status === 'received') && canReceive(ctx.scope, it));
+  // 입고 처리 역할이 없는 사람(일반 사용자)은 내가 신청한 물품의 입고 현황만 본다 (보기 전용)
+  const handler = hasApproval(ctx.scope) || isAdminish(ctx.scope);
+  const items = ctx.db.all('order_items').filter((it) => (it.status === 'ordered' || it.status === 'received') && (handler ? canReceive(ctx.scope, it) : it.requester_id === ctx.user.id));
   const invIds = new Set(items.map((i) => i.inventory_item_id).filter(Boolean));
   // 예상 입고일이 비어 있으면 주문일 + 납기로 채워 보여 준다
   return { items: items.map((it) => (it.expected_on || it.status !== 'ordered' ? it : { ...it, expected_on: expectedOf(it) })), inventory: ctx.db.all('inventory_items').filter((r) => invIds.has(r.id)) };

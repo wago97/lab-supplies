@@ -9,7 +9,7 @@ import { Kind, StatusChip, Tag, TempChip } from '../components/Chips';
 import { Icon } from '../components/Icons';
 import { dateKo, ISSUE, mmdd, TEMP, todayKst } from '../lib/format';
 import type { InventoryItem, OrderItem } from '../../../server/src/types';
-import { isAdminish } from '../../../server/src/domain/scope';
+import { hasApproval, isAdminish } from '../../../server/src/domain/scope';
 
 const dayDiff = (a: string, b: string) => Math.round((new Date(`${a}T00:00:00Z`).getTime() - new Date(`${b}T00:00:00Z`).getTime()) / 86400_000);
 
@@ -26,6 +26,59 @@ function ShortChoice({ value, onChange, short }: { value: string; onChange: (v: 
 }
 
 export function Receiving() {
+  const { me } = useSession();
+  // 입고 처리 역할이 없으면 내가 신청한 물품의 입고 현황(보기 전용)
+  if (!hasApproval(me.scope) && !isAdminish(me.scope)) return <MyReceiving />;
+  return <ReceivingDesk />;
+}
+
+/** 일반 사용자: 내가 신청한 물품 — 입고 대기(예상 입고일) · 입고 완료(보관 장소) */
+function MyReceiving() {
+  const { me, siteName, teamName } = useSession();
+  const q = useQuery({ queryKey: ['receiving'], queryFn: () => api<{ items: OrderItem[]; inventory: InventoryItem[] }>('receivingList') });
+  const items = (q.data?.items || []).slice().sort((a, b) => (b.received_at || b.ordered_at || '').localeCompare(a.received_at || a.ordered_at || ''));
+  const waiting = items.filter((i) => i.status === 'ordered');
+  const done = items.filter((i) => i.status === 'received');
+  const today = todayKst();
+  const place = (it: OrderItem) => {
+    const inv = q.data?.inventory.find((r) => r.id === it.inventory_item_id);
+    if (!inv) return siteName(it.site_id);
+    const p = me.places.find((x) => x.id === inv.storage_place_id);
+    return [siteName(inv.site_id), p?.name, inv.location2].filter(Boolean).join(' · ');
+  };
+  const Table = ({ rows, kind }: { rows: OrderItem[]; kind: 'wait' | 'done' }) => (
+    <div className="tbl-wrap">
+      <table className="tbl" style={{ minWidth: 900 }}>
+        <thead><tr><th>품목</th><th>구분</th><th className="right">수량</th><th>업체</th><th>주문일</th>{kind === 'wait' ? <th>예상 입고일</th> : <><th>입고일</th><th>보관 장소</th></>}</tr></thead>
+        <tbody>{rows.map((it) => {
+          const late = kind === 'wait' && it.expected_on && it.expected_on < today;
+          return (
+            <tr key={it.id}>
+              <td><div className="name">{it.product_name}</div><div className="sub"><span className="mono">{it.cat_no}</span>{it.size ? ` · ${it.size}` : ''}</div></td>
+              <td><Kind kind={it.kind} suffix={it.kind === 'common' ? siteName(it.site_id) : teamName(it.team_id)} /></td>
+              <td className="num">{kind === 'wait' && it.received_qty ? `${it.received_qty}/${it.quantity}` : it.quantity}</td>
+              <td>{it.vendor_name || '—'}{it.lead_time && <div className="sub">납기 {it.lead_time}</div>}</td>
+              <td className="small">{mmdd(it.ordered_at)}</td>
+              {kind === 'wait'
+                ? <td>{it.expected_on ? <span style={{ color: late ? '#B42318' : undefined, fontWeight: late ? 700 : undefined }}>{dateKo(it.expected_on, false)}{late ? ' · 늦어짐' : ''}</span> : <span className="muted">—</span>}{it.issue_flag && <div className="sub" style={{ color: '#9E1F17' }}>{ISSUE[it.issue_flag] || it.issue_flag}</div>}</td>
+                : <><td className="small">{mmdd(it.received_at)}</td><td className="small">{place(it)}</td></>}
+            </tr>
+          );
+        })}</tbody>
+      </table>
+      {q.data && rows.length === 0 && <div className="empty">{kind === 'wait' ? '입고를 기다리는 물품이 없습니다.' : '입고된 물품이 없습니다.'}</div>}
+    </div>
+  );
+  return (
+    <>
+      <div className="page-head"><div><h1>입고 현황</h1><p>내가 신청한 물품이 언제 들어오는지, 들어와서 어디에 보관됐는지 봅니다. 수령 처리는 공용물품 관리자 · 팀장 · 행정담당자가 합니다. 들어오면 알림도 옵니다.</p></div></div>
+      <section className="card clip"><div className="card-head"><h2>입고 대기 · {waiting.length}건</h2></div><Table rows={waiting} kind="wait" /></section>
+      <section className="card clip"><div className="card-head"><h2>입고 완료 · {done.length}건</h2></div><Table rows={done} kind="done" /></section>
+    </>
+  );
+}
+
+function ReceivingDesk() {
   const { me, name, siteName, teamName } = useSession();
   const act = useAct();
   const confirm = useConfirm();

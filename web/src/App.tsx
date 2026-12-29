@@ -47,7 +47,7 @@ export function App() {
                   <Route path="storage-approve" element={<Guard when={(s) => isAdminish(s.me.scope)}><StoreApprove /></Guard>} />
                   <Route path="summary" element={<Guard when={(s) => hasApproval(s.me.scope) || isAdminish(s.me.scope)}><RoundSummary /></Guard>} />
                   <Route path="approvals" element={<Guard when={(s) => hasApproval(s.me.scope)}><Approvals /></Guard>} />
-                  <Route path="receiving" element={<Guard when={(s) => hasApproval(s.me.scope) || isAdminish(s.me.scope)}><Receiving /></Guard>} />
+                  <Route path="receiving" element={<Receiving />} />
                   <Route path="final" element={<Guard when={(s) => isAdminish(s.me.scope)}><FinalOrder /></Guard>} />
                   <Route path="notify" element={<Guard when={(s) => isAdminish(s.me.scope)}><Notify /></Guard>} />
                   <Route path="settings" element={<Guard when={(s) => isAdminish(s.me.scope)}><Settings /></Guard>} />
