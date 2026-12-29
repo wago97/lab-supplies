@@ -183,7 +183,7 @@ function ReceivingDesk() {
         </div>
         <div className="col" style={{ gap: 8, alignItems: 'flex-end' }}>
           <button className="btn primary" disabled={!waitingAll.some((i) => (i as any).can_receive !== false)} onClick={() => setSlipOpen(true)} title="업체 거래명세서(납품서)를 찍어 올리면 주문 품목과 맞춰 한 번에 수령합니다">📷 거래명세서 사진으로 수령</button>
-          <span className="chip" style={{ background: '#fff', border: '1px solid #E2DDD0', color: '#4A5063', height: 32 }}>그 동(근무 사이트) 사람이면 누구나 · 담당 공용물품 관리자 · 동장 · 팀장 · 행정</span>
+          <span className="chip" style={{ background: '#fff', border: '1px solid #E2DDD0', color: '#4A5063', height: 32 }}>그 동(근무 사이트) 사람이면 누구나</span>
         </div>
       </div>
       {slipOpen && <SlipReceive items={waitingAll.filter((i) => (i as any).can_receive !== false)} onClose={() => setSlipOpen(false)} />}
