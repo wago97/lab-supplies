@@ -57,12 +57,12 @@ function SitePicker({ data }: { data?: Data }) {
           <div className="tbl-wrap">
             {found.length > 0 && <div className="row small" style={{ gap: 6, padding: '10px 24px', flexWrap: 'wrap' }}><b>‘{term.trim()}’ {found.length}개</b>{bySite.map(([sid, n]) => <Link key={sid} to={`/inventory/${sid}`} className="tag5" style={{ background: '#E7ECF7', color: '#001871', textDecoration: 'none', fontWeight: 600 }}>{siteName(sid)} {n}개</Link>)}</div>}
             <table className="tbl" style={{ minWidth: 900 }}>
-              <thead><tr><th>사이트</th><th>품목</th><th>Cat#</th><th>용량(규격)</th><th>분류</th><th className="right">수량</th><th>보관 온도</th><th>보관 장소</th></tr></thead>
+              <thead><tr><th>사이트</th><th>품목</th><th>Cat#</th><th>용량(규격)</th><th>분류</th><th className="right">수량</th><th>보관 온도</th><th>세부 보관 장소</th></tr></thead>
               <tbody>
                 {foundSorted.map((r) => (
                   <tr key={r.id}>
                     <td><Link to={`/inventory/${r.site_id}`} className="bold">{siteName(r.site_id)}</Link></td>
-                    <td className="name">{r.product_name}</td><td className="mono small">{r.cat_no}</td><td>{r.size}</td><td>{r.category}</td>
+                    <td className="name"><Link to={`/inventory/${r.site_id}?q=${encodeURIComponent(r.cat_no || r.product_name)}&hl=${r.id}`} style={{ color: '#141A2E', fontWeight: 600 }} title="그 동 재고에서 이 품목을 바로 봅니다 (− · + · 다 씀 · 수정)">{r.product_name}</Link></td><td className="mono small">{r.cat_no}</td><td>{r.size}</td><td>{r.category}</td>
                     <td className="num">{r.quantity}</td><td><TempChip temp={r.storage_temp} /></td><td>{placeText(me, r)}</td>
                   </tr>
                 ))}
@@ -113,6 +113,10 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
   const canManage = isAdminish(s) || s.managerSiteIds.includes(siteId) || s.headSiteIds.includes(siteId) || (s.leadTeamIds.length > 0 && me.user.work_site_id === siteId);
   const [cat, setCat] = useState<string>(params.get('need') === '1' ? '__need' : '');
   const [term, setTerm] = useState(params.get('q') || '');
+  // '모든 사이트에서 찾기'에서 품목을 눌러 왔으면 그 줄을 노랗게 표시하고 그 자리로
+  const hl = params.get('hl') || '';
+  useEffect(() => { setTerm(params.get('q') || ''); }, [params]); // eslint-disable-line
+  useEffect(() => { if (hl && data) setTimeout(() => document.getElementById(`inv-${hl}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }, [hl, !!data]); // eslint-disable-line
   const [pick, setPick] = useState<string[]>([]);
   const [edit, setEdit] = useState<InventoryItem | null>(null);
   const [adding, setAdding] = useState(false);
@@ -295,7 +299,7 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
           </div>
           <div className="tbl-wrap">
             <table className="tbl" style={{ minWidth: 880 }}>
-              <thead><tr><th>Product name · Brand</th><th>Cat#</th><th>용량(규격)</th><th>분류 · 실험</th><th className="right">수량</th><th>보관 온도</th><th>보관 장소</th><th>{audit ? '실제 수량' : '소모 · 주문'}</th></tr></thead>
+              <thead><tr><th>Product name · Brand</th><th>Cat#</th><th>용량(규격)</th><th>분류 · 실험</th><th className="right">수량</th><th>보관 온도</th><th>세부 보관 장소</th><th>{audit ? '실제 수량' : '소모 · 주문'}</th></tr></thead>
               <tbody>
                 {pageRows.map((r) => {
                   const zero = r.quantity <= 0, low = false;
@@ -306,7 +310,7 @@ function SiteInventory({ siteId, data, loading }: { siteId: string; data?: Data;
                   const isChanged = cv !== undefined && cv !== '' && Number(cv) !== r.quantity;
                   const isBad = cv !== undefined && cv !== '' && !(Number(cv) >= 0);
                   return (
-                    <tr key={r.id} style={audit && isChanged ? { background: '#FFF8E6' } : needsOrder(r) && !audit ? { background: '#FDF0EE' } : recentIn ? { background: '#F2FAF5' } : undefined}>
+                    <tr key={r.id} id={`inv-${r.id}`} style={hl === r.id ? { background: '#FFF4D6', boxShadow: 'inset 4px 0 0 #C98500' } : audit && isChanged ? { background: '#FFF8E6' } : needsOrder(r) && !audit ? { background: '#FDF0EE' } : recentIn ? { background: '#F2FAF5' } : undefined}>
                       <td style={{ maxWidth: 340 }}>
                         {(cat === '__need' || cat === '__used') && !audit && <input type="checkbox" style={{ marginRight: 8 }} aria-label={`${r.product_name} 고르기`} checked={pick.includes(r.id)} onChange={(e) => setPick(e.target.checked ? [...pick, r.id] : pick.filter((x) => x !== r.id))} />}
                         <span className="name">{r.product_name}</span>{' '}
