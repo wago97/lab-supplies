@@ -325,17 +325,13 @@ export function OrderRequest() {
 
           <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
             <Link to="/inventory" className="btn outline" title="주문하기 전에 사이트 재고에 같은 품목이 있는지 먼저 확인하세요"><Icon name="box" />재고 먼저 확인</Link>
-            <button className="btn outline" disabled={!catalog.data} title="내가 예전에 주문한 품목에서 골라 채웁니다" onClick={() => { setMineTerm(''); setMineOpen(true); }}>이전 주문 다시 담기</button>
+            <button className="btn outline" disabled={!catalog.data} title="내가 예전에 주문한 품목에서 골라 채웁니다" onClick={() => { setMineTerm(''); setMineOpen(true); }}>이전 주문 다시 담기{catalog.data && mineList.length ? ` ${mineList.length}` : ''}</button>
             <button className="btn outline" title="연구실에서 자주 주문하는 물품에서 골라 채웁니다" onClick={() => { setFreqTerm(''); setFreqOpen(true); }}>⟳ 자주 주문하는 물품</button>
             <button className="btn primary" title="입력 칸을 비우고 새 품목을 적습니다" onClick={() => { reset(); setTimeout(() => { const el = document.getElementById('pn'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); el?.focus(); }, 0); }}><Icon name="add" />새 주문 요청</button>
           </div>
           <section className="card pad col" style={{ gap: 16 }}>
             <div className="row between">
               <div className="row"><span className="step">3</span><h2>품목 정보</h2></div>
-              <button className="btn outline sm" onClick={() => { setMineTerm(''); setMineOpen(true); }} disabled={!catalog.data}
-                title={catalog.data ? '내가 예전에 주문한 품목에서 골라 채웁니다' : '목록을 불러오는 중입니다'}>
-                <Icon name="clock" />내가 주문했던 품목{catalog.data ? ` ${mineList.length}` : ''}
-              </button>
             </div>
             {queue.length > 0 && (
               <div className="note row between" style={{ background: '#F7F9FD', color: '#2A3A6E' }}>
@@ -354,13 +350,13 @@ export function OrderRequest() {
             )}
             <div className="form-grid">
               <div className="field ac" style={{ gridColumn: '1 / -1' }}>
-                <div className="row between" style={{ flexWrap: 'nowrap' }}>
-                  <label className="lbl" htmlFor="pn" style={{ fontSize: 14, fontWeight: 600 }}>품목명 <em style={{ color: '#9E1F17', fontStyle: 'normal' }}>*</em></label>
-                  <button type="button" className={`btn sm ${expMissing ? 'outline' : 'ghost'}`} style={expMissing ? { color: '#9E1F17', borderColor: '#F3C7C1' } : { color: '#1E5C35' }}
+                <label className="lbl" htmlFor="pn" style={{ fontSize: 14, fontWeight: 600 }}>품목명 <em style={{ color: '#9E1F17', fontStyle: 'normal' }}>*</em></label>
+                <div className="row" style={{ flexWrap: 'nowrap', gap: 8 }}>
+                  <input id="pn" className="input grow" placeholder="적으면 이전 주문에서 찾아 줍니다" value={f.product_name} autoComplete="off"
+                    onChange={(e) => { set('product_name', e.target.value); setPastPick(null); setAcOpen(true); }} onFocus={() => setAcOpen(true)} onBlur={() => setTimeout(() => setAcOpen(false), 150)} />
+                  <button type="button" className={`btn ${expMissing ? 'outline' : 'ghost'} nowrap`} style={{ flex: 'none', ...(expMissing ? { color: '#9E1F17', borderColor: '#F3C7C1', background: '#FFF6F5' } : { color: '#1E5C35', borderColor: '#BFDCC8' }) }}
                     title="실험명 · 실험 목적(필수) · 비고 적기" onClick={() => setExpOpen(true)}>📝 실험 정보{expMissing ? ' · 적어 주세요 *' : ' ✓'}</button>
                 </div>
-                <input id="pn" className="input" placeholder="적으면 이전 주문에서 찾아 줍니다" value={f.product_name} autoComplete="off"
-                  onChange={(e) => { set('product_name', e.target.value); setPastPick(null); setAcOpen(true); }} onFocus={() => setAcOpen(true)} onBlur={() => setTimeout(() => setAcOpen(false), 150)} />
                 {acOpen && past.length > 0 && (
                   <div className="ac-list" role="listbox">
                     <div className="small muted" style={{ padding: '4px 10px' }}>이전 주문에서 찾음 · 같은 품목은 가장 최근 주문 기준 · 고르면 품목명 · Cat# · Brand · 용량 · 실험 분류 · 보관 온도가 채워집니다</div>
