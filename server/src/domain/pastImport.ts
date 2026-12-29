@@ -40,6 +40,7 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
     out.hasTemp = col.temp >= 0;
     const best = new Map<string, PastItem & { _row: number }>();
     const names = new Map<string, Set<string>>();
+    const dates = new Map<string, Set<string>>();
     for (let i = at + 1; i < sh.rows.length; i++) {
       const r = sh.rows[i] || [];
       const get = (k: string) => (col[k] >= 0 ? r[col[k]] : '');
@@ -65,6 +66,7 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
       const key = norm || `name:${name.toLowerCase()}`;
       const who = s(get('who'));
       if (who) { if (!names.has(key)) names.set(key, new Set()); names.get(key)!.add(who); }
+      if (date) { if (!dates.has(key)) dates.set(key, new Set()); dates.get(key)!.add(`${date}#${i}`); }
       const prev = best.get(key);
       // 같은 품목이면 가장 최근 주문 (날짜가 같으면 아래쪽 줄)
       if (!prev || date > prev.ordered_at || (date === prev.ordered_at && i > prev._row)) {
@@ -72,7 +74,7 @@ export function convertPastOrders(sheets: SheetRows[], source: string): PastImpo
       }
     }
     let n = 0;
-    out.items = Array.from(best.entries()).map(([k, { _row, ...x }]) => ({ ...x, orderers: Array.from(names.get(k) || []).join(', '), id: `past_${++n}` }));
+    out.items = Array.from(best.entries()).map(([k, { _row, ...x }]) => ({ ...x, orderers: Array.from(names.get(k) || []).join(', '), order_dates: Array.from(dates.get(k) || []).map((d) => d.split('#')[0]).sort().slice(-60).join(','), id: `past_${++n}` }));
     break;
   }
   return out;

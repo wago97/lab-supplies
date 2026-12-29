@@ -1,5 +1,5 @@
 // ⚠️ 자동 생성 파일입니다. 직접 고치지 말고 'npm run build:gas'로 다시 만드세요.
-// 물품 관리 API · 2026-12-29 14:30 (한국 시간) · 서버 버전 5825a453
+// 물품 관리 API · 2026-12-29 14:41 (한국 시간) · 서버 버전 fc69e90a
 "use strict";
 var LabApp = (() => {
   var __defProp = Object.defineProperty;
@@ -33,7 +33,7 @@ var LabApp = (() => {
   });
 
   // server/src/version.ts
-  var SERVER_VERSION = "5825a453";
+  var SERVER_VERSION = "fc69e90a";
 
   // server/src/util.ts
   var AppError = class extends Error {
@@ -504,7 +504,7 @@ ${ctx.appUrl}` });
     inbox: { id: "s", user_id: "s", kind: "s", title: "s", body: "s", item_id: "s", created_at: "s", read: "b", item_ids: "s" },
     email_log: { id: "s", count: "n" },
     // 예전 주문 목록에서 가져온 품목 (주문 요청 품목명 자동완성용 · 품목마다 가장 최근 주문 한 줄)
-    past_items: { id: "s", product_name: "s", cat_no: "s", cat_no_norm: "s", storage_temp: "s", ordered_at: "s", source: "s", brand: "s", size: "s", product_group: "s", exp_type: "s", orderers: "s" },
+    past_items: { id: "s", product_name: "s", cat_no: "s", cat_no_norm: "s", storage_temp: "s", ordered_at: "s", source: "s", brand: "s", size: "s", product_group: "s", exp_type: "s", orderers: "s", order_dates: "s" },
     approval_delegates: { id: "s", approver_id: "s", delegate_id: "s", starts_on: "s", ends_on: "s", note: "s", created_by: "s", created_at: "s", revoked_at: "s" },
     quick_reasons: { id: "s", scope: "s", label: "s", sort_order: "n", active: "b" },
     stock_audits: { id: "s", site_id: "s", user_id: "s", at: "s", checked_count: "n", changed_count: "n" },
@@ -1135,7 +1135,8 @@ ${ctx.appUrl}` });
         storage_temp: ["RT", "4C", "-20C", "-80C", "-196C"].includes(x.storage_temp) ? x.storage_temp : "",
         ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || "")) ? String(x.ordered_at) : "",
         source: String(x.source || "").slice(0, 100),
-        orderers: String(x.orderers || "").slice(0, 1e3)
+        orderers: String(x.orderers || "").slice(0, 1e3),
+        order_dates: String(x.order_dates || "").split(",").filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(-60).join(",")
       };
     };
     const key = (x) => x.cat_no_norm || `name:${x.product_name.toLowerCase()}`;
@@ -1159,6 +1160,7 @@ ${ctx.appUrl}` });
       const next = { ...newer };
       for (const f of FIELDS) if (!next[f]) next[f] = older[f];
       next.orderers = Array.from(new Set([...cur.orderers.split(","), ...x.orderers.split(",")].map((v) => v.trim()).filter(Boolean))).join(", ");
+      next.order_dates = mergeDates(cur.order_dates, x.order_dates);
       if (JSON.stringify(next) !== JSON.stringify(cur)) updated++;
       merged.set(k, next);
     }
@@ -1206,6 +1208,35 @@ ${ctx.appUrl}` });
     requireAdmin(ctx);
     const all = ctx.db.all("past_items");
     return { count: all.length, source: ((_a = all[0]) == null ? void 0 : _a.source) || "" };
+  }
+  function mergeDates(a, b) {
+    const cnt = (s2) => s2.split(",").filter(Boolean).reduce((m, d) => m.set(d, (m.get(d) || 0) + 1), /* @__PURE__ */ new Map());
+    const A = cnt(a), B = cnt(b);
+    const out = [];
+    for (const d of /* @__PURE__ */ new Set([...A.keys(), ...B.keys()])) for (let i = 0; i < Math.max(A.get(d) || 0, B.get(d) || 0); i++) out.push(d);
+    return out.sort().slice(-60).join(",");
+  }
+  function frequentList(ctx) {
+    const st = getSettings(ctx);
+    const since = kstIso(new Date(ctx.now.getTime() - st.freq_window_months * 30.5 * 864e5)).slice(0, 10);
+    const count = /* @__PURE__ */ new Map();
+    const add = (k, d) => {
+      if (!k || !d || d < since) return;
+      const c = count.get(k) || { n: 0, last: "" };
+      c.n++;
+      if (d > c.last) c.last = d;
+      count.set(k, c);
+    };
+    for (const it of ctx.db.all("order_items")) if (!["cart", "canceled", "rejected"].includes(it.status)) add(pastKey(it.cat_no_norm, it.product_name), (it.requested_at || it.created_at || "").slice(0, 10));
+    for (const x of ctx.db.all("past_items")) for (const d of (x.order_dates || "").split(",").filter(Boolean)) add(pastKey(x.cat_no_norm, x.product_name), d);
+    const last = buildLastPriceMap(ctx.db.all("order_items"));
+    const rows = pastHits(ctx, "").map((h) => {
+      var _a, _b, _c, _d, _e, _f;
+      const k = pastKey(((_a = h.order) == null ? void 0 : _a.cat_no_norm) || ((_b = h.past) == null ? void 0 : _b.cat_no_norm) || "", ((_c = h.order) == null ? void 0 : _c.product_name) || ((_d = h.past) == null ? void 0 : _d.product_name) || "");
+      return { ...pastRow(ctx, h, last), count: ((_e = count.get(k)) == null ? void 0 : _e.n) || 0, recent_at: ((_f = count.get(k)) == null ? void 0 : _f.last) || "" };
+    }).filter((r) => r.count >= 2).sort((a, b) => b.count - a.count || b.recent_at.localeCompare(a.recent_at));
+    const hot = rows.filter((r) => r.count >= st.freq_min_orders);
+    return { months: st.freq_window_months, min: st.freq_min_orders, strict: hot.length > 0, items: (hot.length ? hot : rows).slice(0, 100) };
   }
 
   // server/src/handlers/approvals.ts
@@ -3269,6 +3300,7 @@ ${ctx.appUrl}` });
     pastLookup: R(pastLookup),
     pastCatalog: R(pastCatalog),
     pastList: R(pastList),
+    frequentList: R(frequentList),
     "past.update": W(pastUpdate),
     "past.remove": W(pastRemove),
     pastCount: R(pastCount),

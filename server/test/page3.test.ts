@@ -456,4 +456,18 @@ describe('팀별 한 달 금액 · 예산', () => {
     n = lead('inbox', {}).items.find((x: any) => x.kind === 'submit');
     expect(n.done).toBe(true);
   });
+  it('자주 주문하는 물품: 예전 주문 날짜 + 앱 주문으로 횟수, 같은 파일을 두 번 올려도 두 배가 되지 않음', () => {
+    const env = makeEnv();
+    const off = env.as('u_officer');
+    const today = new Date().toISOString().slice(0, 10);
+    const row = { product_name: 'DMEM', cat_no: 'LM001-05', brand: 'Welgene', size: '500 mL', ordered_at: today, order_dates: `${today},${today},${today}` };
+    off('past.import', { items: [row] });
+    off('past.import', { items: [row], merge: true });
+    let r = off('frequentList', {});
+    expect(r.items[0].count).toBe(3);
+    const m = env.as('u_member');
+    m('cart.add', { ...ITEM, product_name: 'DMEM', cat_no: 'LM001-05' }); m('order.submit', {});
+    r = off('frequentList', {});
+    expect([r.items[0].count, r.strict]).toEqual([4, true]);
+  });
 });

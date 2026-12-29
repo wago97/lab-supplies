@@ -6,7 +6,7 @@ import { normalizeRow } from '../db';
 import { assignRound } from '../domain/rounds';
 import { assertMove } from '../domain/transitions';
 import { audit } from '../domain/audit';
-import { cleanItemInput, itemsWithRef, loadItem, loadItems, patchItem, requireAdmin, stockMap } from './common';
+import { cleanItemInput, getSettings, itemsWithRef, loadItem, loadItems, patchItem, requireAdmin, stockMap } from './common';
 import { catNorm } from '../domain/catNorm';
 import { pack } from '../domain/pack';
 import { isUnitLike } from '../domain/pastImport';
@@ -236,6 +236,7 @@ export function pastImport(ctx: Ctx, p: any) {
       storage_temp: (['RT', '4C', '-20C', '-80C', '-196C'].includes(x.storage_temp) ? x.storage_temp : '') as Temp,
       ordered_at: /^\d{4}-\d{2}-\d{2}$/.test(String(x.ordered_at || '')) ? String(x.ordered_at) : '', source: String(x.source || '').slice(0, 100),
       orderers: String(x.orderers || '').slice(0, 1000),
+      order_dates: String(x.order_dates || '').split(',').filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(-60).join(','),
     };
   };
   const key = (x: { cat_no_norm: string; product_name: string }) => x.cat_no_norm || `name:${x.product_name.toLowerCase()}`;
@@ -255,6 +256,8 @@ export function pastImport(ctx: Ctx, p: any) {
     const next = { ...newer };
     for (const f of FIELDS) if (!next[f]) (next as any)[f] = older[f];
     next.orderers = Array.from(new Set([...cur.orderers.split(','), ...x.orderers.split(',')].map((v) => v.trim()).filter(Boolean))).join(', ');
+    // 주문한 날: 같은 파일을 다시 올려도 겹치지 않게, 날짜별로는 많은 쪽 횟수를 쓴다
+    next.order_dates = mergeDates(cur.order_dates, x.order_dates);
     if (JSON.stringify(next) !== JSON.stringify(cur)) updated++;
     merged.set(k, next);
   }
@@ -301,4 +304,31 @@ export function pastCount(ctx: Ctx) {
   requireAdmin(ctx);
   const all = ctx.db.all('past_items');
   return { count: all.length, source: all[0]?.source || '' };
+}
+
+/** 주문 날짜 목록 합치기: 날짜마다 두 목록 중 많은 쪽 횟수 (같은 파일을 두 번 올려도 두 배가 되지 않음) */
+function mergeDates(a: string, b: string): string {
+  const cnt = (s: string) => s.split(',').filter(Boolean).reduce((m, d) => m.set(d, (m.get(d) || 0) + 1), new Map<string, number>());
+  const A = cnt(a), B = cnt(b);
+  const out: string[] = [];
+  for (const d of new Set([...A.keys(), ...B.keys()])) for (let i = 0; i < Math.max(A.get(d) || 0, B.get(d) || 0); i++) out.push(d);
+  return out.sort().slice(-60).join(',');
+}
+
+/** 자주 주문하는 물품 (연구실 전체): 최근 N개월 안에 M번 이상 주문한 품목 — 앱 주문 + 예전 주문 목록의 주문 날짜.
+ *  그런 품목이 없으면 2번 이상 주문한 품목을 많이 주문한 순으로 보여 준다 */
+export function frequentList(ctx: Ctx) {
+  const st = getSettings(ctx);
+  const since = kstIso(new Date(ctx.now.getTime() - st.freq_window_months * 30.5 * 86400_000)).slice(0, 10);
+  const count = new Map<string, { n: number; last: string }>();
+  const add = (k: string, d: string) => { if (!k || !d || d < since) return; const c = count.get(k) || { n: 0, last: '' }; c.n++; if (d > c.last) c.last = d; count.set(k, c); };
+  for (const it of ctx.db.all('order_items')) if (!['cart', 'canceled', 'rejected'].includes(it.status)) add(pastKey(it.cat_no_norm, it.product_name), (it.requested_at || it.created_at || '').slice(0, 10));
+  for (const x of ctx.db.all('past_items')) for (const d of (x.order_dates || '').split(',').filter(Boolean)) add(pastKey(x.cat_no_norm, x.product_name), d);
+  const last = buildLastPriceMap(ctx.db.all('order_items'));
+  const rows = pastHits(ctx, '').map((h) => {
+    const k = pastKey(h.order?.cat_no_norm || h.past?.cat_no_norm || '', h.order?.product_name || h.past?.product_name || '');
+    return { ...pastRow(ctx, h, last), count: count.get(k)?.n || 0, recent_at: count.get(k)?.last || '' };
+  }).filter((r) => r.count >= 2).sort((a, b) => b.count - a.count || b.recent_at.localeCompare(a.recent_at));
+  const hot = rows.filter((r) => r.count >= st.freq_min_orders);
+  return { months: st.freq_window_months, min: st.freq_min_orders, strict: hot.length > 0, items: (hot.length ? hot : rows).slice(0, 100) };
 }

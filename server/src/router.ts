@@ -50,6 +50,7 @@ export const ROUTES: Record<string, { fn: Handler; write: boolean }> = {
   pastLookup: R(orders.pastLookup),
   pastCatalog: R(orders.pastCatalog),
   pastList: R(orders.pastList),
+  frequentList: R(orders.frequentList),
   'past.update': W(orders.pastUpdate),
   'past.remove': W(orders.pastRemove),
   pastCount: R(orders.pastCount),

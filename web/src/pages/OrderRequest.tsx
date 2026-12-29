@@ -148,6 +148,9 @@ export function OrderRequest() {
   // 실험명 · 실험 목적은 다음 품목에도 그대로 둔다 (한 실험에 여러 품목을 주문하는 경우가 많음)
   const reset = () => { setF((x) => ({ ...EMPTY, exp_name: x.exp_name, exp_purpose: x.exp_purpose })); setEditId(null); setFixId(null); setAck(false); setPastPick(null); setErr(''); };
   const [expOpen, setExpOpen] = useState(false);
+  const [freqOpen, setFreqOpen] = useState(false);
+  const [freqTerm, setFreqTerm] = useState('');
+  const freq = useQuery({ queryKey: ['frequentList'], queryFn: () => api<{ months: number; min: number; strict: boolean; items: (Past & { count: number; recent_at: string })[] }>('frequentList'), enabled: freqOpen });
   const expMissing = !f.exp_name.trim() || !f.exp_purpose.trim();
 
   const shipSite = siteId;
@@ -323,6 +326,7 @@ export function OrderRequest() {
           <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
             <Link to="/inventory" className="btn outline" title="주문하기 전에 사이트 재고에 같은 품목이 있는지 먼저 확인하세요"><Icon name="box" />재고 먼저 확인</Link>
             <button className="btn outline" disabled={!catalog.data} title="내가 예전에 주문한 품목에서 골라 채웁니다" onClick={() => { setMineTerm(''); setMineOpen(true); }}>이전 주문 다시 담기</button>
+            <button className="btn outline" title="연구실에서 자주 주문하는 물품에서 골라 채웁니다" onClick={() => { setFreqTerm(''); setFreqOpen(true); }}>⟳ 자주 주문하는 물품</button>
             <button className="btn primary" title="입력 칸을 비우고 새 품목을 적습니다" onClick={() => { reset(); setTimeout(() => { const el = document.getElementById('pn'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); el?.focus(); }, 0); }}><Icon name="add" />새 주문 요청</button>
           </div>
           <section className="card pad col" style={{ gap: 16 }}>
@@ -454,6 +458,28 @@ export function OrderRequest() {
           </section>
         </div>
       </div>
+      {freqOpen && (
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setFreqOpen(false)}>
+          <div className="dialog wide" role="dialog" aria-modal="true" aria-labelledby="freq-t" style={{ maxWidth: 820 }}>
+            <h2 id="freq-t">⟳ 자주 주문하는 물품</h2>
+            <p className="small muted" style={{ margin: 0 }}>{freq.data ? (freq.data.strict ? `연구실 전체에서 최근 ${freq.data.months}개월 동안 ${freq.data.min}번 이상 주문한 물품입니다.` : `최근 ${freq.data.months}개월 동안 ${freq.data.min}번 이상 주문한 물품이 아직 없어, 2번 이상 주문한 물품을 보여 줍니다.`) : '불러오는 중…'} 많이 주문한 순서이고, 고르면 품목 칸이 채워집니다.</p>
+            <input className="input" autoFocus placeholder="품목명 · Cat# · Brand로 찾기" value={freqTerm} onChange={(e) => setFreqTerm(e.target.value)} />
+            <div className="lines" style={{ maxHeight: 420, overflow: 'auto', padding: 0 }}>
+              {(freq.data?.items || []).filter((g) => !freqTerm.trim() || `${g.product_name} ${g.cat_no} ${g.brand}`.toLowerCase().includes(freqTerm.trim().toLowerCase())).map((g, i) => (
+                <button key={i} type="button" className="row" style={{ width: '100%', textAlign: 'left', padding: '10px 12px', border: 'none', borderBottom: '1px solid #ECE8DE', background: '#fff', gap: 10, cursor: 'pointer' }} onClick={() => { pickPast(g); setFreqOpen(false); }}>
+                  <span className="tag5" style={{ background: '#F9F5EC', color: '#5C4425', fontWeight: 700, minWidth: 44, justifyContent: 'center' }}>{g.count}회</span>
+                  <b style={{ flex: 1 }}>{g.product_name}</b>
+                  <span className="mono small">{g.cat_no}</span>
+                  <span className="small muted">{[g.brand, g.size].filter(Boolean).join(' · ')}</span>
+                  <span className="small muted mono" style={{ width: 84, textAlign: 'right' }}>{g.recent_at}</span>
+                </button>
+              ))}
+              {freq.data && freq.data.items.length === 0 && <div className="empty"><b>아직 자주 주문한 기록이 없습니다</b>주문이 쌓이거나 예전 주문 엑셀을 가져오면 여기에 나옵니다.</div>}
+            </div>
+            <div className="acts"><button className="btn ghost" onClick={() => setFreqOpen(false)}>닫기</button></div>
+          </div>
+        </div>
+      )}
       {expOpen && <ExpDialog value={{ exp_name: f.exp_name, exp_purpose: f.exp_purpose, note: f.note }} onClose={() => setExpOpen(false)}
         onSave={(v) => { setF((x) => ({ ...x, ...v })); setExpOpen(false); }} />}
       {mineOpen && (
